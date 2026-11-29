@@ -118,7 +118,7 @@ cd submodules/Isaac-GR00T
 CUDA_VISIBLE_DEVICES=3 uv run python gr00t/experiment/launch_finetune.py \
   --dataset-path ../../datasets/${TSAK_NAME}_recorded_${NUM_RECORDED_DEMOS}_replay/lerobot \
   --output-dir ../../models/${TSAK_NAME}_${NUM_RECORDED_DEMOS}/ \
-  --modality-config-path ../../isaaclab_arena_gr00t/embodiments/gr1/gr1_two_arm_data_config.py \
+  --modality-config-path ../../isaaclab_arena_gr00t/embodiments/gr1/gr1_two_arm_relative_data_config.py \
   --global-batch-size 16 \
   --gradient-accumulation-steps 8 \
   --max-steps 50000 \
@@ -138,7 +138,7 @@ CUDA_VISIBLE_DEVICES=3 uv run python gr00t/experiment/launch_finetune.py \
 CUDA_VISIBLE_DEVICES=3 uv run python gr00t/experiment/launch_finetune.py \
   --dataset-path ../../datasets/${TSAK_NAME}_generated_${NUM_GENERATED_DEMOS}/lerobot \
   --output-dir ../../models/${TSAK_NAME}_${NUM_GENERATED_DEMOS}/ \
-  --modality-config-path ../../isaaclab_arena_gr00t/embodiments/gr1/gr1_two_arm_data_config.py \
+  --modality-config-path ../../isaaclab_arena_gr00t/embodiments/gr1/gr1_two_arm_relative_data_config.py \
   --global-batch-size 16 \
   --gradient-accumulation-steps 8 \
   --max-steps 50000 \
@@ -180,7 +180,7 @@ CUDA_VISIBLE_DEVICES=3 uv run python gr00t/experiment/launch_finetune.py \
       "${ARENA_ROOT}/datasets/gr1_two_arm_coffee_recorded_300_replay/lerobot" \
     --dataset-weights 1 1 1 \
     --output-dir "${ARENA_ROOT}/models/gr1_two_arm_multitask/" \
-    --modality-config-path "${ARENA_ROOT}/isaaclab_arena_gr00t/embodiments/gr1/gr1_two_arm_data_config.py" \
+    --modality-config-path "${ARENA_ROOT}/isaaclab_arena_gr00t/embodiments/gr1/gr1_two_arm_relative_data_config.py" \
     --global-batch-size 16 \
     --gradient-accumulation-steps 8 \
     --max-steps 50000 \
@@ -200,7 +200,7 @@ CUDA_VISIBLE_DEVICES=3 uv run python gr00t/experiment/launch_finetune.py \
 cd submodules/Isaac-GR00T
 
 CUDA_VISIBLE_DEVICES=3 uv run python gr00t/eval/run_gr00t_server.py \
-  --modality-config-path ../../isaaclab_arena_gr00t/embodiments/gr1/gr1_two_arm_data_config.py \
+  --modality-config-path ../../isaaclab_arena_gr00t/embodiments/gr1/gr1_two_arm_relative_data_config.py \
   --model-path ../../models/checkpoint-50000 \
   --embodiment-tag GR1 \
   --device cuda --host 127.0.0.1 --port 5555
@@ -214,7 +214,7 @@ cd IsaacLab-Arena
 CUDA_VISIBLE_DEVICES=3 python isaaclab_arena/evaluation/policy_runner.py \
   --policy_type isaaclab_arena_gr00t.policy.gr00t_remote_closedloop_policy.Gr00tRemoteClosedloopPolicy \
   --language_instruction "${LANGUAGE_INSTRUCTION}" \
-  --policy_config_yaml_path isaaclab_arena_gr00t/policy/config/gr1_two_arm_config.yaml \
+  --policy_config_yaml_path isaaclab_arena_gr00t/policy/config/gr1_two_arm_relative_config.yaml \
   --viz none \
   --remote_host 127.0.0.1 \
   --remote_port 5555 \
@@ -234,7 +234,7 @@ CUDA_VISIBLE_DEVICES=3 python assets/policy_runner_hdf5.py \
   --dataset_file datasets/${TSAK_NAME}_recorded_${NUM_RECORDED_DEMOS}.hdf5 \
   --policy_type isaaclab_arena_gr00t.policy.gr00t_remote_closedloop_policy.Gr00tRemoteClosedloopPolicy \
   --language_instruction "${LANGUAGE_INSTRUCTION}" \
-  --policy_config_yaml_path isaaclab_arena_gr00t/policy/config/gr1_two_arm_config.yaml \
+  --policy_config_yaml_path isaaclab_arena_gr00t/policy/config/gr1_two_arm_relative_config.yaml \
   --viz none \
   --remote_host 127.0.0.1 \
   --remote_port 5555 \
