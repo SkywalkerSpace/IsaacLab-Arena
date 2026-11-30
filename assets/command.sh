@@ -20,7 +20,7 @@ export LANGUAGE_INSTRUCTION="pick up the cup, pour the ball into the bowl, then 
 
 export NUM_RECORDED_DEMOS=300
 
-export NUM_GENERATED_DEMOS=2000
+export NUM_GENERATED_DEMOS=1000
 
 export DATASET_DIR=datasets
 

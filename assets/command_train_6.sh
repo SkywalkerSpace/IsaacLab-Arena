@@ -32,7 +32,7 @@ function run_training() {
   fi
 }
 
-function cuda1() {
+function cuda2() {
   local group_status=0
 
   export CUDA_VISIBLE_DEVICES=1
@@ -46,29 +46,23 @@ function cuda1() {
   export LANGUAGE_INSTRUCTION="pick the cup and open the drawer, then put the cup in the drawer and close the drawer"
 
   run_training || group_status=$?
-  return "$group_status"
-}
-
-function cuda2() {
-  local group_status=0
-  export CUDA_VISIBLE_DEVICES=2
 
   export TSAK_NAME=gr1_two_arm_lift_tray
   export LANGUAGE_INSTRUCTION="put the two objects in the tray and then lift the tray"
 
   run_training || group_status=$?
 
-  export TSAK_NAME=gr1_two_arm_can_sort_random
-  export LANGUAGE_INSTRUCTION="pick the can and put it in the box of the same color"
-
-  run_training || group_status=$?
   return "$group_status"
 }
 
 function cuda3() {
   local group_status=0
+  export CUDA_VISIBLE_DEVICES=2
 
-  export CUDA_VISIBLE_DEVICES=3
+  export TSAK_NAME=gr1_two_arm_can_sort_random
+  export LANGUAGE_INSTRUCTION="pick the can and put it in the box of the same color"
+
+  run_training || group_status=$?
 
   export TSAK_NAME=gr1_two_arm_coffee
   export LANGUAGE_INSTRUCTION="insert the coffee pod into the coffee machine and close the lid"
@@ -79,19 +73,18 @@ function cuda3() {
   export LANGUAGE_INSTRUCTION="pick up the cup, pour the ball into the bowl, then pick up the bowl and place it on the tray"
 
   run_training || group_status=$?
+
   return "$group_status"
 }
 
 # Run GPU groups in parallel; training commands inside each group stay sequential.
-cuda1 &
-pid1=$!
 cuda2 &
 pid2=$!
 cuda3 &
 pid3=$!
 
 status=0
-for pid in "$pid1" "$pid2" "$pid3"; do
+for pid in "$pid2" "$pid3"; do
   wait "$pid" || status=$?
 done
 exit "$status"
