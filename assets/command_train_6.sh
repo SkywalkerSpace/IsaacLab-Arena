@@ -35,7 +35,7 @@ function run_training() {
 function cuda2() {
   local group_status=0
 
-  export CUDA_VISIBLE_DEVICES=1
+  export CUDA_VISIBLE_DEVICES=2
 
   export TSAK_NAME=gr1_two_arm_box_cleanup
   export LANGUAGE_INSTRUCTION="move the box lid onto the box"
@@ -57,7 +57,7 @@ function cuda2() {
 
 function cuda3() {
   local group_status=0
-  export CUDA_VISIBLE_DEVICES=2
+  export CUDA_VISIBLE_DEVICES=3
 
   export TSAK_NAME=gr1_two_arm_can_sort_random
   export LANGUAGE_INSTRUCTION="pick the can and put it in the box of the same color"
