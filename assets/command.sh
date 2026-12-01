@@ -286,4 +286,17 @@ gr1_two_arm_coffee, "insert the coffee pod into the coffee machine and close the
 
 gr1_two_arm_pouring, "pick up the cup, pour the ball into the bowl, then pick up the bowl and place it on the tray"
 
+
+box 235
+
+can 288
+
+coffee 243
+
+drawer 271
+
+lift 277
+
+pouring 284
+
 # ----- ----- ----- ----- ----- ----- ----- ----- #
