@@ -46,11 +46,15 @@ for cmd in "$FFMPEG" "$FFPROBE" awk grep; do
     }
 done
 
-"$FFMPEG" -hide_banner -encoders 2>/dev/null |
-    grep -q 'libx264' || {
-        echo "错误：当前 FFmpeg 未编译 libx264"
-        exit 1
-    }
+encoders=$("$FFMPEG" -hide_banner -encoders 2>/dev/null) || {
+    echo "错误：无法读取 FFmpeg 编码器列表"
+    exit 1
+}
+
+if ! grep -Eq '^[[:space:]]*V[^[:space:]]*[[:space:]]+libx264[[:space:]]' <<< "$encoders"; then
+    echo "错误：当前 FFmpeg 不支持 libx264"
+    exit 1
+fi
 
 if ! awk -v r="$TARGET_RATIO" 'BEGIN { exit !(r > 0 && r < 1) }'; then
     echo "错误：TARGET_RATIO 必须大于 0 且小于 1"
