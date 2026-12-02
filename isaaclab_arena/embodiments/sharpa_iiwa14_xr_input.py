@@ -25,7 +25,7 @@ def _angle(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.arctan2(np.linalg.norm(np.cross(a, b), axis=-1), np.sum(a * b, axis=-1))
 
 
-def encode_hand(positions: np.ndarray, orientations: np.ndarray, valid: np.ndarray) -> np.ndarray:
+def encode_hand(positions: np.ndarray, orientations: np.ndarray, valid: np.ndarray, side: str) -> np.ndarray:
     """Pack one OpenXR hand in simulation world coordinates, with independent validity flags."""
     action = np.zeros(HAND_ACTION_DIM, dtype=np.float32)
     positions = np.asarray(positions)
@@ -57,11 +57,28 @@ def encode_hand(positions: np.ndarray, orientations: np.ndarray, valid: np.ndarr
     )
     if np.any(lengths < 1e-3) or np.any(lengths > 0.20):
         return action
+    # Use a palm frame so wrist motion doesn't look like thumb motion. The index-to-pinky
+    # span gives a lateral axis; reverse it to point toward the thumb on either hand.
+    forward = palm_forward / np.linalg.norm(palm_forward)
+    thumbward = positions[7] - positions[22]  # INDEX_PROXIMAL - LITTLE_PROXIMAL
+    thumbward = thumbward - np.dot(thumbward, forward) * forward
+    width = np.linalg.norm(thumbward)
+    if width < 1e-3:
+        return action
+    thumbward /= width
+    palmar = np.cross(forward, thumbward)
+    if side == "right":
+        palmar = -palmar
+
+    thumb_base = thumb_bones[0]
+    lateral = np.dot(thumb_base, thumbward)
+    inward = np.dot(thumb_base, palmar)
     bends = action[FINGER_BENDS]
-    # Thumb opposition proxy: closing the thumb toward the palm forward axis increases this value.
-    bends[0] = -_angle(palm_forward, thumb_bones[0])
+    # The Sharpa CMC_FE sweeps toward the palm side; CMC_AA tilts toward the fingertips.
+    bends[0] = np.arctan2(inward, lateral)
     bends[1:3] = _angle(thumb_bones[:-1], thumb_bones[1:])
-    bends[3:] = _angle(finger_bones[:, :-1], finger_bones[:, 1:]).ravel()
+    bends[3:-1] = _angle(finger_bones[:, :-1], finger_bones[:, 1:]).ravel()
+    bends[-1] = np.arctan2(np.dot(thumb_base, forward), np.hypot(inward, lateral))
     action[FINGERS_VALID] = 1.0
     return action
 
@@ -119,6 +136,7 @@ def build_sharpa_openxr_pipeline() -> OutputCombiner:
                             hand[HandInputIndex.JOINT_POSITIONS],
                             hand[HandInputIndex.JOINT_ORIENTATIONS],
                             hand[HandInputIndex.JOINT_VALID],
+                            side,
                         )
             outputs["action"][0] = action
 

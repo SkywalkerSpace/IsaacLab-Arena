@@ -54,8 +54,9 @@ class SharpaIiwa14XrAction(ActionTerm):
         self._arm_ids, _ = self._asset.find_joints(cfg.arm_joints, preserve_order=True)
         self._finger_ids, _ = self._asset.find_joints(cfg.finger_joints, preserve_order=True)
         body_ids, _ = self._asset.find_bodies(cfg.palm_body)
-        if len(self._arm_ids) != 7 or len(self._finger_ids) != FINGER_BENDS.stop - FINGER_BENDS.start:
-            raise ValueError(f"Expected 7 arm joints and 15 flexion joints on {cfg.asset_name}.")
+        num_fingers = FINGER_BENDS.stop - FINGER_BENDS.start
+        if len(self._arm_ids) != 7 or len(self._finger_ids) != num_fingers:
+            raise ValueError(f"Expected 7 arm joints and {num_fingers} tracked finger joints on {cfg.asset_name}.")
         if len(body_ids) != 1 or body_ids[0] == 0:
             raise ValueError(f"Expected one non-root palm link {cfg.palm_body!r} on {cfg.asset_name}.")
         self._palm_id = body_ids[0]
@@ -79,8 +80,10 @@ class SharpaIiwa14XrAction(ActionTerm):
         self._finger_ref = torch.zeros_like(self._raw_actions[:, FINGER_BENDS])
         self._finger_target_ref = torch.zeros_like(self._finger_ref)
         self._home_pos_w = torch.zeros_like(self._raw_actions[:, :3])
-        self._workspace_low = self._home_pos_w.new_tensor((-0.32, -0.38, -0.24))
-        self._workspace_high = self._home_pos_w.new_tensor((0.32, 0.22, 0.25))
+        # The palms start higher and farther back in the carry pose. Keep the
+        # 1 m tabletop and the forward pickup slots within the goal envelope.
+        self._workspace_low = self._home_pos_w.new_tensor((-0.32, -0.22, -0.44))
+        self._workspace_high = self._home_pos_w.new_tensor((0.32, 0.38, 0.25))
 
     @property
     def action_dim(self) -> int:

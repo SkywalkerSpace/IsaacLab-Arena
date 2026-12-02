@@ -128,7 +128,7 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
         from isaaclab_arena.utils.cameras import ArenaCameraCfg
         from isaaclab_arena.utils.configclass import combine_configclass_instances
         from isaaclab_arena.utils.pose import Pose
-        from isaaclab_arena.utils.sharpa_iiwa14_schema import FLEX_JOINT_SUFFIXES
+        from isaaclab_arena.utils.sharpa_iiwa14_schema import TRACKED_FINGER_JOINT_SUFFIXES
         from isaaclab_arena.utils.usd.helpers import compute_local_bounding_box_from_usd
 
         # Share only the existing tray layout and robot-independent task terms, not GR1 robot configs.
@@ -216,7 +216,7 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
                 func=mdp.joint_pos,
                 params={"asset_cfg": SceneEntityCfg(
                     f"{side}_arm",
-                    joint_names=[f"{side}_{suffix}" for suffix in FLEX_JOINT_SUFFIXES],
+                    joint_names=[f"{side}_{suffix}" for suffix in TRACKED_FINGER_JOINT_SUFFIXES],
                     preserve_order=True,
                 )},
             )

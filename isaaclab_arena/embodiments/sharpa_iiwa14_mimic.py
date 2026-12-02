@@ -95,8 +95,11 @@ class SharpaIiwa14MimicEnv(IsaacLabArenaManagerBasedRLMimicEnv):
 
     @staticmethod
     def _split_commands(actions: torch.Tensor) -> dict[str, torch.Tensor]:
-        if actions.shape[-1] != len(SIDES) * HAND_ACTION_DIM:
-            raise ValueError("Expected a 48-value Sharpa pose action. Build the task with --control_mode pose.")
+        action_dim = len(SIDES) * HAND_ACTION_DIM
+        if actions.shape[-1] != action_dim:
+            raise ValueError(
+                f"Expected a {action_dim}-value Sharpa pose action. Build the task with --control_mode pose."
+            )
         hands = actions.split(HAND_ACTION_DIM, dim=-1)
         if not all(torch.all(hand[..., WRIST_VALID] == COMMAND_MODE) for hand in hands):
             raise ValueError("Mimic requires robot-frame commands. Re-record old raw XR demos with SharpaDemoRecorderCfg.")

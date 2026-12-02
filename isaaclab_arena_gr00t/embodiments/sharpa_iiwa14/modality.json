@@ -1,15 +1,15 @@
 {
   "state": {
     "left_palm_pose": {"original_key": "observation.state", "start": 0, "end": 7},
-    "left_hand": {"original_key": "observation.state", "start": 7, "end": 22},
-    "right_palm_pose": {"original_key": "observation.state", "start": 22, "end": 29},
-    "right_hand": {"original_key": "observation.state", "start": 29, "end": 44}
+    "left_hand": {"original_key": "observation.state", "start": 7, "end": 23},
+    "right_palm_pose": {"original_key": "observation.state", "start": 23, "end": 30},
+    "right_hand": {"original_key": "observation.state", "start": 30, "end": 46}
   },
   "action": {
     "left_palm_pose": {"start": 0, "end": 7},
-    "left_hand": {"start": 7, "end": 22},
-    "right_palm_pose": {"start": 22, "end": 29},
-    "right_hand": {"start": 29, "end": 44}
+    "left_hand": {"start": 7, "end": 23},
+    "right_palm_pose": {"start": 23, "end": 30},
+    "right_hand": {"start": 30, "end": 46}
   },
   "video": {"front_view": {"original_key": "observation.images.front_view"}},
   "annotation": {"human.action.task_description": {"original_key": "task_index"}}

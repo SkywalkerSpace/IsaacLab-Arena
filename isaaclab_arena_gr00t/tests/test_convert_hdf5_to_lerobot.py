@@ -104,12 +104,13 @@ def test_sharpa_pose_conversion_and_mimic_boundaries(tmp_path, monkeypatch):
     with h5py.File(hdf5_path, "w") as hdf5_file:
         demos = hdf5_file.create_group("data")
         episode = demos.create_group("demo_0")
-        commands = np.zeros((count, 48), dtype=np.float32)
-        commands[:, [6, 30]] = [-1, 1]  # Equivalent quaternion signs, canonicalized for training.
-        commands[:, [7, 31]] = 2
-        commands[:, [23, 47]] = [0, 3]  # Hold left while updating right.
-        commands[:, 8:23] = 0.125
-        commands[:, 32:47] = 0.25
+        commands = np.zeros((count, 50), dtype=np.float32)
+        commands[:, [6, 31]] = [-1, 1]  # Equivalent quaternion signs, canonicalized for training.
+        commands[:, [7, 32]] = 2
+        commands[:, [24, 49]] = [0, 3]  # Hold left while updating right.
+        commands[:, 8:24] = 0.125
+        commands[:, 33:49] = 0.25
+        commands[:, [23, 48]] = [-0.1, 0.1]  # Distinct CMC_AA values must survive conversion.
         episode["actions"] = commands
         for name, width in FEATURE_GROUPS.items():
             state = np.zeros((count, width), dtype=np.float32)
@@ -125,10 +126,12 @@ def test_sharpa_pose_conversion_and_mimic_boundaries(tmp_path, monkeypatch):
         result = convert_trajectory_to_df(episode, 0, 0, config)
         assert result["length"] == count
         targets = np.stack(result["data"]["action"].to_numpy())
-        assert targets.shape == (count, 44)
-        np.testing.assert_array_equal(targets[:, [6, 28]], np.ones((count, 2)))
+        assert targets.shape == (count, 46)
+        np.testing.assert_array_equal(targets[:, [6, 29]], np.ones((count, 2)))
         np.testing.assert_array_equal(targets[:, 7:22], np.full((count, 15), 0.125))
-        np.testing.assert_array_equal(targets[:, 29:44], np.full((count, 15), 0.25))
+        np.testing.assert_array_equal(targets[:, 30:45], np.full((count, 15), 0.25))
+        np.testing.assert_allclose(targets[:, 22], -0.1)
+        np.testing.assert_allclose(targets[:, 45], 0.1)
         episode["actions"][0, 7] = 1
         with pytest.raises(ValueError, match="legacy raw XR"):
             convert_trajectory_to_df(episode, 0, 0, config)

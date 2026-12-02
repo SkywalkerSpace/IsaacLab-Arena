@@ -11,6 +11,7 @@ from isaaclab_arena.tests.utils.persistent_simulation_app import run_function_wi
 def _test_sharpa_xr_tracking(simulation_app):
     import gymnasium as gym
     import torch
+    from isaaclab.utils.math import matrix_from_quat
 
     from isaaclab_arena.assets.registries import DeviceRegistry
     from isaaclab_arena.embodiments.sharpa_iiwa14_xr_input import (
@@ -28,23 +29,35 @@ def _test_sharpa_xr_tracking(simulation_app):
     )
 
     joints = np.zeros((26, 3), dtype=np.float32)
-    joints[2:6] = np.array([[0.02, 0.01, 0], [0.04, 0.02, 0], [0.06, 0.03, 0], [0.08, 0.04, 0]])
+    joints[2:6] = [-0.03, 0.01, 0] + np.arange(4)[:, None] * [-0.02, 0, 0]
     for i in range(4):
-        joints[6 + 5 * i : 11 + 5 * i, 0] = 0.015 * i
+        joints[6 + 5 * i : 11 + 5 * i, 0] = 0.015 * (i - 1)
         joints[6 + 5 * i : 11 + 5 * i, 1] = np.linspace(0.02, 0.10, 5)
     orientations = np.tile([0.0, 0.0, 0.0, 1.0], (26, 1))
     valid = np.ones(26, dtype=bool)
-    neutral = encode_hand(joints, orientations, valid)
+    neutral = encode_hand(joints, orientations, valid, "right")
     assert neutral[WRIST_VALID] == neutral[FINGERS_VALID] == 1
-    np.testing.assert_allclose(neutral[FINGER_BENDS][1:], 0.0, atol=1e-6)
-    joints[8:11] = [[0, 0.04, -0.02], [0, 0.04, -0.04], [0, 0.04, -0.06]]
-    bent = encode_hand(joints, orientations, valid)
+    np.testing.assert_allclose(neutral[FINGER_BENDS], 0.0, atol=1e-6)
+
+    # Tilt the thumb base without curling the rest of the thumb.
+    joints[2:6] += np.arange(4)[:, None] * [0.0, 0.005, 0.0]
+    tilted = encode_hand(joints, orientations, valid, "right")
+    np.testing.assert_allclose(tilted[FINGER_BENDS][:-1], 0.0, atol=1e-6)
+    np.testing.assert_allclose(tilted[FINGER_BENDS][-1], np.arctan(0.25), atol=1e-6)
+
+    # Curl the index and sweep the base toward the palm; the mirrored hand must give the same angles.
+    joints[2:6] += np.arange(4)[:, None] * [0.0, 0.0, -0.01]
+    joints[8:11] = [[-0.015, 0.04, z] for z in (-0.02, -0.04, -0.06)]
+    bent = encode_hand(joints, orientations, valid, "right")
+    np.testing.assert_allclose(bent[FINGER_BENDS][0], np.arctan(0.5), atol=1e-6)
     np.testing.assert_allclose(bent[FINGER_BENDS][3], np.pi / 2, atol=1e-6)
+    mirrored = encode_hand(joints * [-1, 1, 1], orientations, valid, "left")
+    np.testing.assert_allclose(mirrored[FINGER_BENDS], bent[FINGER_BENDS], atol=1e-6)
     valid[8] = False
-    partial = encode_hand(joints, orientations, valid)
+    partial = encode_hand(joints, orientations, valid, "right")
     assert partial[WRIST_VALID] == 1 and partial[FINGERS_VALID] == 0
     valid[1] = False
-    assert not encode_hand(joints, orientations, valid).any()
+    assert not encode_hand(joints, orientations, valid, "right").any()
 
     arena = SharpaIiwa14TwoArmLiftTrayEnvironment().build(
         SharpaIiwa14TwoArmLiftTrayEnvironmentCfg(teleop_device="openxr", randomize_object_poses=False)
@@ -65,14 +78,34 @@ def _test_sharpa_xr_tracking(simulation_app):
         left_home = left.processed_actions.clone()
         right_home = right.processed_actions.clone()
 
+        palms = {}
+        for side, x in (("left", -0.29), ("right", 0.29)):
+            arm = env.unwrapped.scene[f"{side}_arm"]
+            palm_ids, _ = arm.find_bodies(f"{side}_hand_C_MC")
+            torch.testing.assert_close(arm.data.root_link_pos_w.torch[0, 2], action.new_tensor(0.80), atol=1e-3, rtol=0)
+            positions = arm.data.body_link_pos_w.torch[0]
+            torch.testing.assert_close(positions[palm_ids[0]], action.new_tensor([x, 0.317, 1.429]), atol=0.02, rtol=0)
+            link_ids, _ = arm.find_bodies(["iiwa14_link_2", "iiwa14_link_4", "iiwa14_link_6"], preserve_order=True)
+            shoulder, elbow, wrist = positions[link_ids]
+            upper_arm = torch.nn.functional.normalize(elbow - shoulder, dim=0)
+            forearm = torch.nn.functional.normalize(wrist - elbow, dim=0)
+            assert upper_arm[2] > 0.95  # Near vertical.
+            assert forearm[1] > 0.99 and forearm[2].abs() < 0.08  # Forward and near horizontal.
+            palms[side] = matrix_from_quat(arm.data.body_link_quat_w.torch[0, palm_ids[0]])
+            torch.testing.assert_close(palms[side][:, 0], action.new_tensor([0, 0, 1]), atol=0.03, rtol=0)
+        mirror_world = action.new_tensor([-1, 1, 1]).diag()
+        mirror_local = action.new_tensor([1, -1, 1]).diag()
+        torch.testing.assert_close(palms["left"], mirror_world @ palms["right"] @ mirror_local, atol=0.03, rtol=0)
+
         action[:, :HAND_ACTION_DIM] = action.new_tensor(neutral)
         env.step(action)
         torch.testing.assert_close(left.processed_actions, left_home)
-        action[:, :HAND_ACTION_DIM] = action.new_tensor(bent)
+        action[:, :HAND_ACTION_DIM] = action.new_tensor(mirrored)
         action[:, 2] += 0.03
         env.step(action)
         assert (left.processed_actions[:, :7] - left_home[:, :7]).abs().max() > 1e-5
         assert left.processed_actions[0, 7 + 3] > left_home[0, 7 + 3]
+        assert left.processed_actions[0, -1] > left_home[0, -1]  # Thumb CMC_AA
         torch.testing.assert_close(right.processed_actions, right_home)
         assert (left.processed_actions[:, :7] - left_home[:, :7]).abs().max() <= 1.2 * env.unwrapped.step_dt + 1e-6
         target = left.processed_actions.clone()

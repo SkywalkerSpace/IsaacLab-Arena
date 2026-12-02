@@ -23,18 +23,20 @@ from isaaclab_arena.utils.physics_backend import PhysicsBackend
 
 _ASSET_DIR = Path(__file__).resolve().parents[2] / "assets" / "usd"
 _USD_NAMES = {
-    "left": "iiwa14_left_sharpa_adjusted_restricted.usd",
+    "left": "iiwa14_left_sharpa_tray.usda",
     "right": "iiwa14_right_sharpa_mirror_restricted.usd",
 }
-STAND_HEIGHT = 1.0
+STAND_HEIGHT = 0.80
+_ARM_SCALE = 0.80
 _STAND_Y = -0.23
 _MOUNT_X = {"left": -0.29, "right": 0.29}
 _ARM_JOINTS = tuple(f"iiwa14_joint_{i}" for i in range(1, 8))
-# The two hands have different collision geometry. Fit each home pose to 0.10 m of
-# finger mesh clearance above the 1.0 m tray tabletop, keeping both palms at Y=0.48 m.
-_ARM_HOME = {
-    "left": (0.0, 0.8043, 0.0, -1.5949, 0.0, -0.15, 0.0),
-    "right": (0.0, 0.7655, 0.0, -1.6048, 0.0, -0.15, 0.0),
+# Tray-carry posture: upper arm leans 15 degrees forward from vertical; forearm
+# is 3 degrees above horizontal to avoid starting with a straight wrist (joint 6).
+# Opposite wrist rolls account for the left USD's flange offset and leave both palms facing up.
+_ARM_HOME_DEG = {
+    "left": (0.0, 15.0, 0.0, -72.0, 0.0, 3.0, 105.0),
+    "right": (0.0, 15.0, 0.0, -72.0, 0.0, 3.0, -105.0),
 }
 _HAND_SUFFIXES = (
     "1_thumb_CMC_FE",
@@ -67,17 +69,19 @@ def _hand_joints(side: str) -> list[str]:
 
 
 def _make_arm(side: str) -> ArticulationCfg:
+    arm_home = dict(zip(_ARM_JOINTS, map(math.radians, _ARM_HOME_DEG[side])))
     return ArticulationCfg(
         prim_path=f"{{ENV_REGEX_NS}}/{side.title()}Arm",
         spawn=sim_utils.UsdFileCfg(
             usd_path=str(_ASSET_DIR / _USD_NAMES[side]),
+            scale=(_ARM_SCALE,) * 3,
             fix_root_link=True,
             articulation_props=[PhysxArticulationCfg(enabled_self_collisions=False)],
         ),
         init_state=ArticulationCfg.InitialStateCfg(
             pos=(_MOUNT_X[side], _STAND_Y, STAND_HEIGHT),
             rot=(0.0, 0.0, math.sin(math.pi / 4), math.cos(math.pi / 4)),  # XYZW
-            joint_pos=dict(zip(_ARM_JOINTS, _ARM_HOME[side])) | dict.fromkeys(_hand_joints(side), 0.0),
+            joint_pos=arm_home | dict.fromkeys(_hand_joints(side), 0.0),
             joint_vel={".*": 0.0},
         ),
         actuators={
@@ -174,13 +178,13 @@ class SharpaIiwa14(EmbodimentBase):
     def _configure_pose_control(self) -> None:
         from isaaclab_arena.embodiments.sharpa_iiwa14_mimic import SharpaIiwa14MimicEnv
         from isaaclab_arena.embodiments.sharpa_iiwa14_xr_action import SharpaIiwa14XrActionCfg
-        from isaaclab_arena.utils.sharpa_iiwa14_schema import FLEX_JOINT_SUFFIXES
+        from isaaclab_arena.utils.sharpa_iiwa14_schema import TRACKED_FINGER_JOINT_SUFFIXES
 
         def action(side: str) -> SharpaIiwa14XrActionCfg:
             return SharpaIiwa14XrActionCfg(
                 asset_name=f"{side}_arm",
                 arm_joints=list(_ARM_JOINTS),
-                finger_joints=[f"{side}_{suffix}" for suffix in FLEX_JOINT_SUFFIXES],
+                finger_joints=[f"{side}_{suffix}" for suffix in TRACKED_FINGER_JOINT_SUFFIXES],
                 palm_body=f"{side}_hand_C_MC",
             )
 

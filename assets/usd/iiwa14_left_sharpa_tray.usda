@@ -1,0 +1,56 @@
+#usda 1.0
+(
+    defaultPrim = "kuka_sharpa"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+# Mirror the right palm about world X at the tray home pose. The native left
+# hand already mirrors the right hand in local Y, so roll the flange +150 deg
+# (15 -> 165 deg) instead of consuming most of joint 7's travel at reset.
+def Xform "kuka_sharpa" (
+    prepend references = @./iiwa14_left_sharpa_adjusted_restricted.usd@
+)
+{
+    over "Physics"
+    {
+        over "iiwa14_sharpa"
+        {
+            quatf physics:localRot0 = (0.1305262, 0, 0, 0.9914449)
+        }
+    }
+    over "Geometry"
+    {
+        over "iiwa14_link_0"
+        {
+            over "iiwa14_link_1"
+            {
+                over "iiwa14_link_2"
+                {
+                    over "iiwa14_link_3"
+                    {
+                        over "iiwa14_link_4"
+                        {
+                            over "iiwa14_link_5"
+                            {
+                                over "iiwa14_link_6"
+                                {
+                                    over "iiwa14_link_7"
+                                    {
+                                        over "iiwa14_link_ee"
+                                        {
+                                            over "sharpa_mount"
+                                            {
+                                                quatf xformOp:orient = (0.1305262, 0, 0, 0.9914449)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
