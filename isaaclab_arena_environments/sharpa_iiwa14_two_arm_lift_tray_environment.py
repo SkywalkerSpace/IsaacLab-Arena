@@ -27,7 +27,11 @@ class SharpaIiwa14TwoArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
 
     embodiment: str = "sharpa_iiwa14"
     teleop_device: str | None = None
+    control_mode: str = "joint"
+    """Use 'pose' for robot-frame recording, replay, Mimic and policy rollout. OpenXR implies pose control."""
     episode_length_s: float = 10.0
+    pickup_height: float = 0.05
+    """Raise each object by this much above its spawn height to end the pickup subtask [m]."""
     randomize_object_poses: bool = True
     """Randomize object poses and whether the two pickup objects swap slots on reset."""
     randomization_seed: int | None = 42
@@ -49,6 +53,8 @@ class SharpaIiwa14TwoArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
             raise ValueError(f"This task requires the 'sharpa_iiwa14' embodiment; got {self.embodiment!r}.")
         if self.teleop_device not in (None, "openxr"):
             raise ValueError("Sharpa IIWA14 supports only 'openxr' for teleoperation.")
+        if self.control_mode not in ("joint", "pose"):
+            raise ValueError("Sharpa IIWA14 control_mode must be 'joint' or 'pose'.")
         assert self.randomization_seed is None or (
             isinstance(self.randomization_seed, int) and 0 <= self.randomization_seed < 2**63
         ), "randomization_seed must be None or an integer in [0, 2**63)"
@@ -58,6 +64,7 @@ class SharpaIiwa14TwoArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
             "success_max_height_difference",
             "success_max_speed",
             "pot_lift_height",
+            "pickup_height",
         ):
             value = getattr(self, name)
             assert math.isfinite(value) and value > 0, f"{name} must be finite and positive"
@@ -71,8 +78,15 @@ class SharpaIiwa14TwoArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
 def _configure_lift_tray(env_cfg: IsaacLabArenaManagerBasedRLEnvCfg) -> IsaacLabArenaManagerBasedRLEnvCfg:
     from isaaclab_arena.environments.isaaclab_arena_manager_based_env_cfg import set_control_rate_50hz
 
-    if getattr(env_cfg.scene, "front_cam", None) is not None:
+    has_camera = getattr(env_cfg.scene, "front_cam", None) is not None
+    if has_camera:
         env_cfg.image_obs_list = ["front_cam"]
+    if hasattr(env_cfg.actions, "left_hand_tracking"):
+        from isaaclab_arena.embodiments.sharpa_iiwa14_mimic import SharpaDemoRecorderCfg
+
+        env_cfg.demo_recorder_config = SharpaDemoRecorderCfg()
+        if not has_camera:
+            env_cfg.demo_recorder_config.record_pre_step_flat_camera_observations = None
     return set_control_rate_50hz(env_cfg)
 
 
@@ -86,6 +100,14 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
     def build(self, cfg: SharpaIiwa14TwoArmLiftTrayEnvironmentCfg) -> IsaacLabArenaEnvironment:
         import isaaclab.envs.mdp as mdp
         import isaaclab.sim as sim_utils
+        import isaaclab.utils.math as pose_utils
+        from isaaclab.envs.mimic_env_cfg import (
+            MimicEnvCfg,
+            SubTaskConfig,
+            SubTaskConstraintConfig,
+            SubTaskConstraintCoordinationScheme,
+            SubTaskConstraintType,
+        )
         from isaaclab.managers import EventTermCfg, ObservationGroupCfg, ObservationTermCfg, SceneEntityCfg
         from isaaclab.managers import TerminationTermCfg as DoneTerm
         from isaaclab.scene import InteractiveSceneCfg
@@ -95,14 +117,18 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
 
         from isaaclab_arena.assets.object import Object
         from isaaclab_arena.assets.object_type import ObjectType
+        from isaaclab_arena.embodiments.common.arm_mode import ArmMode
+        from isaaclab_arena.embodiments.sharpa_iiwa14_mimic import palm_pose
         from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
         from isaaclab_arena.progress_tracking.completion_criteria import CompletionCriteria
         from isaaclab_arena.scene.scene import Scene
+        from isaaclab_arena.tasks.common.mimic_default_params import MIMIC_DATAGEN_CONFIG_DEFAULTS
         from isaaclab_arena.tasks.goal_pose_task import GoalPoseTask
         from isaaclab_arena.tasks.task_termination_cfg import TaskTerminationCfg
         from isaaclab_arena.utils.cameras import ArenaCameraCfg
         from isaaclab_arena.utils.configclass import combine_configclass_instances
         from isaaclab_arena.utils.pose import Pose
+        from isaaclab_arena.utils.sharpa_iiwa14_schema import FLEX_JOINT_SUFFIXES
         from isaaclab_arena.utils.usd.helpers import compute_local_bounding_box_from_usd
 
         # Share only the existing tray layout and robot-independent task terms, not GR1 robot configs.
@@ -115,6 +141,7 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
             POT_SCALE,
             SPAWN_CLEARANCE,
             TABLE_SURFACE_HEIGHT,
+            _object_lifted,
             _objects_in_pot,
             _reset_tray_objects,
             _spawn_packing_table_without_container,
@@ -165,6 +192,55 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
             tray_assets[name] = obj
         pot = tray_assets["pot"]
         minimum_pot_height = pot.get_initial_pose().position_xyz[2] + cfg.pot_lift_height
+        pose_control = cfg.control_mode == "pose" or cfg.teleop_device == "openxr"
+        containment_params = {
+            "obj0_cfg": SceneEntityCfg("obj0"),
+            "obj1_cfg": SceneEntityCfg("obj1"),
+            "pot_cfg": SceneEntityCfg("pot"),
+            "max_xy_distance": cfg.success_max_xy_distance,
+            "max_height_difference": cfg.success_max_height_difference,
+            "max_speed": cfg.success_max_speed,
+            "obj0_reference_offset": tuple(cfg.obj0_reference_offset),
+            "obj1_reference_offset": tuple(cfg.obj1_reference_offset),
+            "pot_reference_offset": tuple(cfg.pot_reference_offset),
+        }
+
+        def palm_obs(side):
+            return ObservationTermCfg(
+                func=palm_pose,
+                params={"asset_cfg": SceneEntityCfg(f"{side}_arm", body_names=[f"{side}_hand_C_MC"])},
+            )
+
+        def fingers_obs(side):
+            return ObservationTermCfg(
+                func=mdp.joint_pos,
+                params={"asset_cfg": SceneEntityCfg(
+                    f"{side}_arm",
+                    joint_names=[f"{side}_{suffix}" for suffix in FLEX_JOINT_SUFFIXES],
+                    preserve_order=True,
+                )},
+            )
+
+        def pickup_obs(name):
+            return ObservationTermCfg(
+                func=_object_lifted,
+                params={
+                    "object_cfg": SceneEntityCfg(name),
+                    "min_height": tray_assets[name].get_initial_pose().position_xyz[2] + cfg.pickup_height,
+                },
+            )
+
+        @configclass
+        class LiftTraySubtaskTermsCfg(ObservationGroupCfg):
+            obj0_lifted = pickup_obs("obj0")
+            obj1_lifted = pickup_obs("obj1")
+            objects_placed = ObservationTermCfg(func=_objects_in_pot, params=containment_params)
+            concatenate_terms = False
+            enable_corruption = False
+
+        @configclass
+        class LiftTrayObservationsCfg:
+            subtask_terms: LiftTraySubtaskTermsCfg = LiftTraySubtaskTermsCfg()
 
         @configclass
         class LiftTrayEventsCfg:
@@ -199,6 +275,10 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
 
         @configclass
         class LiftTrayPolicyCfg(ObservationGroupCfg):
+            left_palm_pose = palm_obs("left")
+            left_hand = fingers_obs("left")
+            right_palm_pose = palm_obs("right")
+            right_hand = fingers_obs("right")
             obj0_pos = ObservationTermCfg(func=mdp.root_pos_w, params={"asset_cfg": SceneEntityCfg("obj0")})
             obj0_rot = ObservationTermCfg(func=mdp.root_quat_w, params={"asset_cfg": SceneEntityCfg("obj0")})
             obj1_pos = ObservationTermCfg(func=mdp.root_pos_w, params={"asset_cfg": SceneEntityCfg("obj1")})
@@ -233,21 +313,13 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
                 return CompletionCriteria(**vars(self)).canonical_predicate_sequences
 
         class TwoArmLiftTrayTask(GoalPoseTask):
+            def get_observation_cfg(self):
+                return LiftTrayObservationsCfg()
+
             def get_termination_cfg(self) -> TaskTerminationCfg:
                 success = DoneTerm(
                     func=_objects_in_pot,
-                    params={
-                        "obj0_cfg": SceneEntityCfg("obj0"),
-                        "obj1_cfg": SceneEntityCfg("obj1"),
-                        "pot_cfg": SceneEntityCfg("pot"),
-                        "max_xy_distance": cfg.success_max_xy_distance,
-                        "max_height_difference": cfg.success_max_height_difference,
-                        "max_speed": cfg.success_max_speed,
-                        "obj0_reference_offset": tuple(cfg.obj0_reference_offset),
-                        "obj1_reference_offset": tuple(cfg.obj1_reference_offset),
-                        "pot_reference_offset": tuple(cfg.pot_reference_offset),
-                        "min_pot_height": minimum_pot_height,
-                    },
+                    params={**containment_params, "min_pot_height": minimum_pot_height},
                 )
                 failures = {}
                 for name in tray_assets:
@@ -261,11 +333,47 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
                     failures=failures,
                 )
 
-            def get_mimic_env_cfg(self, arm_mode):
-                raise NotImplementedError("Sharpa IIWA14 Mimic is not yet configured; omit --mimic.")
+            def get_mimic_env_cfg(self, arm_mode: ArmMode):
+                if arm_mode != ArmMode.DUAL_ARM or not pose_control:
+                    raise ValueError("Sharpa lift-tray Mimic requires two arms and --control_mode pose.")
+                # The pinned Mimic TRANSFORM generator calls this helper, missing from some Lab versions.
+                if not hasattr(pose_utils, "get_delta_object_pose"):
+                    pose_utils.get_delta_object_pose = lambda cur_obj_pose, src_obj_pose: pose_utils.pose_in_A_to_pose_in_B(
+                        pose_in_A=pose_utils.pose_inv(src_obj_pose), pose_A_in_B=cur_obj_pose
+                    )
+                mimic = MimicEnvCfg()
+                mimic.datagen_config.name = "sharpa_iiwa14_two_arm_lift_tray_D0"
+                for key, value in MIMIC_DATAGEN_CONFIG_DEFAULTS.items():
+                    setattr(mimic.datagen_config, key, value)
+                for side, obj in (("left", "obj0"), ("right", "obj1")):
+                    mimic.subtask_configs[side] = [
+                        SubTaskConfig(
+                            object_ref=ref,
+                            subtask_term_signal=signal,
+                            subtask_term_offset_range=(0, 0),
+                            selection_strategy="nearest_neighbor_object",
+                            selection_strategy_kwargs={"nn_k": 3},
+                            action_noise=0.0,
+                            num_interpolation_steps=steps,
+                            num_fixed_steps=0,
+                            apply_noise_during_interpolation=False,
+                        )
+                        for ref, signal, steps in ((obj, f"{obj}_lifted", 0), ("pot", "objects_placed", 3), ("pot", None, 3))
+                    ]
+                mimic.task_constraint_configs = [
+                    SubTaskConstraintConfig(
+                        eef_subtask_constraint_tuple=[("left", 2), ("right", 2)],
+                        constraint_type=SubTaskConstraintType.COORDINATION,
+                        coordination_scheme=SubTaskConstraintCoordinationScheme.TRANSFORM,
+                        coordination_synchronize_start=True,
+                    )
+                ]
+                return mimic
 
         embodiment = self.asset_registry.get_asset_by_name(cfg.embodiment)(
-            enable_cameras=cfg.enable_cameras, enable_openxr=cfg.teleop_device == "openxr"
+            enable_cameras=cfg.enable_cameras,
+            enable_openxr=cfg.teleop_device == "openxr",
+            enable_pose_control=pose_control,
         )
         teleop_device = self.device_registry.get_device_by_name(cfg.teleop_device)() if cfg.teleop_device else None
         embodiment.observation_config.policy = combine_configclass_instances(

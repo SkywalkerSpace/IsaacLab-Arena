@@ -1,0 +1,30 @@
+# Copyright (c) 2026, The Isaac Lab Arena Project Developers (https://github.com/isaac-sim/IsaacLab-Arena/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""GR00T N1.6 registration for Sharpa env-local palms and absolute finger targets."""
+
+from gr00t.configs.data.embodiment_configs import register_modality_config
+from gr00t.data.embodiment_tags import EmbodimentTag
+from gr00t.data.types import ActionConfig, ActionFormat, ActionRepresentation, ActionType, ModalityConfig
+
+# Keep this file importable in the separate GR00T runtime without Arena or Isaac Sim.
+_KEYS = ["left_palm_pose", "left_hand", "right_palm_pose", "right_hand"]
+
+sharpa_iiwa14_config = {
+    "video": ModalityConfig(delta_indices=[0], modality_keys=["front_view"]),
+    "state": ModalityConfig(delta_indices=[0], modality_keys=_KEYS),
+    "action": ModalityConfig(
+        delta_indices=list(range(16)),
+        modality_keys=_KEYS,
+        # The absolute XYZW vectors are numeric features, not GR00T's relative-EEF representation.
+        action_configs=[
+            ActionConfig(rep=ActionRepresentation.ABSOLUTE, type=ActionType.NON_EEF, format=ActionFormat.DEFAULT)
+            for _ in _KEYS
+        ],
+    ),
+    "language": ModalityConfig(delta_indices=[0], modality_keys=["annotation.human.action.task_description"]),
+}
+
+register_modality_config(sharpa_iiwa14_config, embodiment_tag=EmbodimentTag.NEW_EMBODIMENT)

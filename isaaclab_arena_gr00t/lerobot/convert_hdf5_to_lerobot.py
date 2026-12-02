@@ -12,13 +12,16 @@ import time
 import traceback
 from dataclasses import fields
 from pathlib import Path
+from queue import Empty
 from tqdm import tqdm
 from typing import Any
 
 import imageio.v2 as imageio
 import pandas as pd
 
+from isaaclab_arena.utils.sharpa_iiwa14_schema import feature_names
 from isaaclab_arena_gr00t.lerobot.config.dataset_config import Gr00tDatasetConfig
+from isaaclab_arena_gr00t.lerobot.sharpa_dataset import extract_sharpa_features
 from isaaclab_arena_gr00t.utils.image_conversion import resize_frames_with_padding
 from isaaclab_arena_gr00t.utils.io_utils import (
     create_config_from_yaml,
@@ -238,12 +241,11 @@ def get_feature_info(
     Returns:
         Dictionary containing feature information for each column and video.
     """
-    policy_joints_config = load_robot_joints_config_from_yaml(config.policy_joints_config_path)
-    # flatten dict of dict into a single dict, perseving the order of the keys
-    policy_joints_names = []
-    for joint_group in policy_joints_config.keys():
-        for joint_name in policy_joints_config[joint_group]:
-            policy_joints_names.append(joint_name)
+    if config.feature_layout == "sharpa_pose_v1":
+        feature_labels = feature_names()
+    else:
+        policy_joints_config = load_robot_joints_config_from_yaml(config.policy_joints_config_path)
+        feature_labels = [name for group in policy_joints_config.values() for name in group]
     features = {}
     for video_key, video_path in video_paths.items():
         video_metadata = get_video_metadata(video_path)
@@ -263,8 +265,8 @@ def get_feature_info(
         # State & action
         if column in [config.lerobot_keys["state"], config.lerobot_keys["action"]]:
             dof = column_data.shape[1]
-            assert dof == len(policy_joints_names)
-            features[column]["names"] = [f"{policy_joints_names[i]}" for i in range(dof)]
+            assert dof == len(feature_labels)
+            features[column]["names"] = feature_labels
 
     return features
 
@@ -387,16 +389,19 @@ def convert_trajectory_to_df(
     return_dict = {}
     data = {}
 
-    policy_modality_config = load_json(config.modality_template_path)
+    if config.feature_layout == "sharpa_pose_v1":
+        state, action = extract_sharpa_features(trajectory, config.action_name_sim)
+        data[config.lerobot_keys["state"]] = list(state)
+        data[config.lerobot_keys["action"]] = list(action)
+        joint_keys = ()
+    else:
+        policy_modality_config = load_json(config.modality_template_path)
+        policy_joints_config = load_robot_joints_config_from_yaml(config.policy_joints_config_path)
+        action_joints_config = load_robot_joints_config_from_yaml(config.action_joints_config_path)
+        state_joints_config = load_robot_joints_config_from_yaml(config.state_joints_config_path)
+        joint_keys = config.hdf5_keys.items()
 
-    policy_joints_config = load_robot_joints_config_from_yaml(config.policy_joints_config_path)
-    action_joints_config = load_robot_joints_config_from_yaml(config.action_joints_config_path)
-    state_joints_config = load_robot_joints_config_from_yaml(config.state_joints_config_path)
-
-    """Get joints state/action/timestamp from HDF5 file"""
-    length = None
-    assert "obs" in trajectory.keys()
-    for key, hdf5_key_name in config.hdf5_keys.items():
+    for key, hdf5_key_name in joint_keys:
         if key not in ["state", "action"]:
             continue
         lerobot_key_name = config.lerobot_keys[key]
@@ -544,6 +549,18 @@ def convert_hdf5_to_lerobot(config: Gr00tDatasetConfig, *, skip_failed_episodes:
 
     try:
         video_pairs = _resolve_video_pairs(config, hdf5_data, trajectory_ids)
+        if config.feature_layout == "sharpa_pose_v1":
+            for trajectory_id in trajectory_ids:
+                trajectory = hdf5_data[trajectory_id]
+                try:
+                    _, action = extract_sharpa_features(trajectory, config.action_name_sim)
+                    for camera, _ in video_pairs:
+                        frames = trajectory["camera_obs"][camera]
+                        expected_shape = (len(action), *config.original_image_size)
+                        if frames.shape != expected_shape or frames.dtype != np.uint8:
+                            raise ValueError(f"Expected uint8 {camera} shape {expected_shape}, got {frames.shape}.")
+                except (KeyError, ValueError) as exc:
+                    raise ValueError(f"Invalid Sharpa replay episode {trajectory_id}: {exc}") from exc
     except Exception:
         hdf5_handler.close()
         raise
@@ -612,8 +629,9 @@ def convert_hdf5_to_lerobot(config: Gr00tDatasetConfig, *, skip_failed_episodes:
             video_paths.setdefault(video_name, new_video_path)
 
             frames = np.array(camera_obs[camera_name])
-            # Remove the last frame due to how Lab reports observations.
-            frames = frames[:-1]
+            # Legacy joint datasets omit the final frame; Sharpa replay emits one frame per action.
+            if config.feature_layout == "joints":
+                frames = frames[:-1]
             assert len(frames) == length, (
                 f"Camera '{camera_name}' has {len(frames)} frames, expected {length} "
                 f"for trajectory '{trajectory_id}'."
@@ -638,16 +656,21 @@ def convert_hdf5_to_lerobot(config: Gr00tDatasetConfig, *, skip_failed_episodes:
     dump_json(generate_modality(config, video_pairs), modality_path, indent=4)
 
     try:
-        # Check for errors in the error queue
-        while not error_queue.empty():
-            error_message = error_queue.get()
-            print(f"Error in worker process for video creation: {error_message}")
-
-        # Stop the worker processes and wait for all videos to complete
+        # Stop the workers and check errors after the final encode has finished.
         for _ in range(num_workers):
             queue.put(None)
         for worker in workers:
             worker.join()
+        while True:
+            try:
+                error_message = error_queue.get_nowait()
+            except Empty:
+                break
+            if config.feature_layout == "sharpa_pose_v1":
+                raise RuntimeError(error_message)
+            print(f"Error in worker process for video creation: {error_message}")
+        if config.feature_layout == "sharpa_pose_v1" and any(worker.exitcode != 0 for worker in workers):
+            raise RuntimeError("A Sharpa video worker exited before completing conversion.")
 
         # 3.4. Generate info.json (AFTER all videos are created)
         info_json = generate_info(
@@ -673,8 +696,7 @@ def convert_hdf5_to_lerobot(config: Gr00tDatasetConfig, *, skip_failed_episodes:
             if worker.is_alive():
                 worker.terminate()
                 worker.join()
-        if not hdf5_handler.closed:
-            hdf5_handler.close()
+        hdf5_handler.close()
         raise  # Re-raise the exception after cleanup
 
 

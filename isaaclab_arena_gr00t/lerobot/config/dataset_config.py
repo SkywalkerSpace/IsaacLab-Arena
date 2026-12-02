@@ -142,6 +142,9 @@ class Gr00tDatasetConfig:
         default=(480, 640, 3), metadata={"description": "Target size for images after resizing and padding."}
     )
 
+    feature_layout: str = "joints"
+    """Use 'sharpa_pose_v1' for aligned Sharpa palm and finger features instead of joint remapping."""
+
     hdf5_file_path: Path = field(init=False)
     lerobot_data_dir: Path = field(init=False)
     task_index: int = field(default=0, metadata={"description": "Task index for the task description in LeRobot file."})
@@ -156,9 +159,12 @@ class Gr00tDatasetConfig:
         )
 
         assert self.hdf5_file_path.exists(), f"{self.hdf5_file_path} does not exist"
-        assert Path(self.policy_joints_config_path).exists(), f"{self.policy_joints_config_path} does not exist"
-        assert Path(self.action_joints_config_path).exists(), f"{self.action_joints_config_path} does not exist"
-        assert Path(self.state_joints_config_path).exists(), f"{self.state_joints_config_path} does not exist"
+        if self.feature_layout not in ("joints", "sharpa_pose_v1"):
+            raise ValueError(f"Unknown dataset feature_layout: {self.feature_layout!r}")
+        if self.feature_layout == "joints":
+            assert Path(self.policy_joints_config_path).exists(), f"{self.policy_joints_config_path} does not exist"
+            assert Path(self.action_joints_config_path).exists(), f"{self.action_joints_config_path} does not exist"
+            assert Path(self.state_joints_config_path).exists(), f"{self.state_joints_config_path} does not exist"
         assert Path(self.info_template_path).exists(), f"{self.info_template_path} does not exist"
         assert Path(self.modality_template_path).exists(), f"{self.modality_template_path} does not exist"
         # in case lerobot_data_dir already exists, may be left over from previous runs, ask for user confirmation before removing

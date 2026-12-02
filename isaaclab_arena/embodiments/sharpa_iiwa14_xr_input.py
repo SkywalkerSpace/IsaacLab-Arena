@@ -11,33 +11,13 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from isaaclab_arena.utils.sharpa_iiwa14_schema import FINGER_BENDS, FINGERS_VALID, HAND_ACTION_DIM, WRIST_VALID
+
 if TYPE_CHECKING:
     from isaacteleop.retargeting_engine.interface import OutputCombiner
 
-# Each hand packet is [world wrist xyz, world wrist xyzw, wrist valid, bends, fingers valid].
-# The OpenXR XR_EXT_hand_tracking joint order is PALM, WRIST, thumb (4), then four fingers (5 each).
+# OpenXR XR_EXT_hand_tracking order: PALM, WRIST, thumb (4), then four fingers (5 each).
 WRIST = 1
-WRIST_VALID = 7
-FLEX_JOINT_SUFFIXES = (
-    "1_thumb_CMC_FE",
-    "thumb_MCP_FE",
-    "thumb_IP",
-    "2_index_MCP_FE",
-    "index_PIP",
-    "index_DIP",
-    "3_middle_MCP_FE",
-    "middle_PIP",
-    "middle_DIP",
-    "4_ring_MCP_FE",
-    "ring_PIP",
-    "ring_DIP",
-    "pinky_MCP_FE",
-    "pinky_PIP",
-    "pinky_DIP",
-)
-FINGER_BENDS = slice(WRIST_VALID + 1, WRIST_VALID + 1 + len(FLEX_JOINT_SUFFIXES))
-FINGERS_VALID = FINGER_BENDS.stop
-HAND_ACTION_DIM = FINGERS_VALID + 1
 
 
 def _angle(a: np.ndarray, b: np.ndarray) -> np.ndarray:

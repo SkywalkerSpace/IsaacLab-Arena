@@ -1,0 +1,51 @@
+# Copyright (c) 2026, The Isaac Lab Arena Project Developers (https://github.com/isaac-sim/IsaacLab-Arena/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Shared, simulator-independent Sharpa recording and policy layout."""
+
+FLEX_JOINT_SUFFIXES = (
+    "1_thumb_CMC_FE",
+    "thumb_MCP_FE",
+    "thumb_IP",
+    "2_index_MCP_FE",
+    "index_PIP",
+    "index_DIP",
+    "3_middle_MCP_FE",
+    "middle_PIP",
+    "middle_DIP",
+    "4_ring_MCP_FE",
+    "ring_PIP",
+    "ring_DIP",
+    "pinky_MCP_FE",
+    "pinky_PIP",
+    "pinky_DIP",
+)
+SIDES = ("left", "right")
+POSE_DIM = 7
+WRIST_VALID = POSE_DIM
+FINGER_BENDS = slice(WRIST_VALID + 1, WRIST_VALID + 1 + len(FLEX_JOINT_SUFFIXES))
+FINGERS_VALID = FINGER_BENDS.stop
+HAND_ACTION_DIM = FINGERS_VALID + 1
+# Live XR mode 0/1; robot command mode 2. The final slot is a bit mask in robot command mode.
+COMMAND_MODE = 2.0
+MOVE_ARM = 1
+MOVE_FINGERS = 2
+FEATURE_GROUPS = {
+    "left_palm_pose": POSE_DIM,
+    "left_hand": len(FLEX_JOINT_SUFFIXES),
+    "right_palm_pose": POSE_DIM,
+    "right_hand": len(FLEX_JOINT_SUFFIXES),
+}
+CAMERA_OBS_KEY = "front_cam_rgb"
+VIDEO_KEY = "front_view"
+LANGUAGE_KEY = "annotation.human.action.task_description"
+
+
+def feature_names() -> list[str]:
+    names = []
+    for side in SIDES:
+        names.extend(f"{side}_palm_{part}" for part in ("x", "y", "z", "qx", "qy", "qz", "qw"))
+        names.extend(f"{side}_{suffix}" for suffix in FLEX_JOINT_SUFFIXES)
+    return names

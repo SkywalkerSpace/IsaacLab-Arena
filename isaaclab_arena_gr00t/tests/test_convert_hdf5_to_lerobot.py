@@ -8,16 +8,20 @@ import shutil
 from pathlib import Path
 
 import h5py
+import numpy as np
 import pandas as pd
 import pytest
 import yaml
 
+from isaaclab_arena.utils.sharpa_iiwa14_schema import FEATURE_GROUPS
 from isaaclab_arena_gr00t.lerobot.config.dataset_config import Gr00tDatasetConfig
 from isaaclab_arena_gr00t.lerobot.convert_hdf5_to_lerobot import (
     _resolve_video_pairs,
     convert_hdf5_to_lerobot,
+    convert_trajectory_to_df,
     generate_modality,
 )
+from isaaclab_arena_gr00t.lerobot.sharpa_dataset import validate_sharpa_annotations
 from isaaclab_arena_gr00t.tests.utils.constants import TestConstants
 from isaaclab_arena_gr00t.utils.io_utils import create_config_from_yaml
 
@@ -89,6 +93,49 @@ def test_gr1_two_arm_requires_front_camera(tmp_path, monkeypatch):
     assert video_pairs[-1] == ("front_cam_rgb", "observation.images.front_view")
     template = json.loads(Path(config.modality_template_path).read_text())
     assert generate_modality(config, video_pairs)["video"] == template["video"]
+
+
+def test_sharpa_pose_conversion_and_mimic_boundaries(tmp_path, monkeypatch):
+    monkeypatch.chdir(TestConstants.repo_root)
+    config_path = Path("isaaclab_arena_gr00t/lerobot/config/sharpa_iiwa14_config.yaml")
+    config_values = yaml.safe_load(config_path.read_text())
+    hdf5_path = tmp_path / "sharpa.hdf5"
+    count = 8
+    with h5py.File(hdf5_path, "w") as hdf5_file:
+        demos = hdf5_file.create_group("data")
+        episode = demos.create_group("demo_0")
+        commands = np.zeros((count, 48), dtype=np.float32)
+        commands[:, [6, 30]] = [-1, 1]  # Equivalent quaternion signs, canonicalized for training.
+        commands[:, [7, 31]] = 2
+        commands[:, [23, 47]] = [0, 3]  # Hold left while updating right.
+        commands[:, 8:23] = 0.125
+        commands[:, 32:47] = 0.25
+        episode["actions"] = commands
+        for name, width in FEATURE_GROUPS.items():
+            state = np.zeros((count, width), dtype=np.float32)
+            if name.endswith("palm_pose"):
+                state[:, 6] = 1
+            episode[f"obs/{name}"] = state
+        terms = episode.create_group("obs/datagen_info/subtask_term_signals")
+        for name, first_true in (("obj0_lifted", 1), ("obj1_lifted", 2), ("objects_placed", 4)):
+            terms[name] = np.arange(count) >= first_true
+
+        config = Gr00tDatasetConfig(**(config_values | {"data_root": tmp_path, "hdf5_name": hdf5_path.name}))
+        assert validate_sharpa_annotations(demos) == 1
+        result = convert_trajectory_to_df(episode, 0, 0, config)
+        assert result["length"] == count
+        targets = np.stack(result["data"]["action"].to_numpy())
+        assert targets.shape == (count, 44)
+        np.testing.assert_array_equal(targets[:, [6, 28]], np.ones((count, 2)))
+        np.testing.assert_array_equal(targets[:, 7:22], np.full((count, 15), 0.125))
+        np.testing.assert_array_equal(targets[:, 29:44], np.full((count, 15), 0.25))
+        episode["actions"][0, 7] = 1
+        with pytest.raises(ValueError, match="legacy raw XR"):
+            convert_trajectory_to_df(episode, 0, 0, config)
+        episode["actions"][0, 7] = 2
+        terms["objects_placed"][:] = np.arange(count) >= 2
+        with pytest.raises(ValueError, match="precede placement"):
+            validate_sharpa_annotations(demos)
 
 
 def test_g1_convert_hdf5_to_lerobot():

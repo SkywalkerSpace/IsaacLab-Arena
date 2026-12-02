@@ -1,0 +1,23 @@
+# Copyright (c) 2026, The Isaac Lab Arena Project Developers (https://github.com/isaac-sim/IsaacLab-Arena/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Input must be synchronized replay with canonical mode-2 commands, not raw XR packets.
+data_root: datasets/
+hdf5_name: sharpa_iiwa14_two_arm_lift_tray_recorded_3_replay.hdf5
+language_instruction: "Place both objects in the tray, then lift the tray with both hands."
+task_index: 0
+feature_layout: sharpa_pose_v1
+robot_type: sharpa_iiwa14
+fps: 50
+action_name_sim: actions
+state_name_lerobot: observation.state
+action_name_lerobot: action
+pov_cam_name_sim: [front_cam_rgb]
+video_name_lerobot: [observation.images.front_view]
+task_description_lerobot: annotation.human.action.task_description
+original_image_size: [512, 512, 3]
+target_image_size: [512, 512, 3]
+info_template_path: isaaclab_arena_gr00t/embodiments/sharpa_iiwa14/info.json
+modality_template_path: isaaclab_arena_gr00t/embodiments/sharpa_iiwa14/modality.json

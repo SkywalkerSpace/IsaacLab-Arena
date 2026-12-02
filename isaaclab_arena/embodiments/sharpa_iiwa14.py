@@ -156,20 +156,25 @@ class SharpaIiwa14(EmbodimentBase):
     name = "sharpa_iiwa14"
     default_arm_mode = ArmMode.DUAL_ARM
 
-    def __init__(self, enable_cameras: bool = False, enable_openxr: bool = False):
+    def __init__(self, enable_cameras: bool = False, enable_openxr: bool = False, enable_pose_control: bool = False):
         super().__init__(enable_cameras=enable_cameras)
         self.scene_config = SharpaIiwa14SceneCfg()
         self.action_config = SharpaIiwa14JointActionsCfg()
         self.observation_config = SharpaIiwa14ObservationsCfg()
         self.enable_openxr = enable_openxr
+        self.enable_pose_control = enable_pose_control or enable_openxr
+        if self.enable_pose_control:
+            self._configure_pose_control()
         if enable_openxr:
-            self._configure_openxr()
+            from isaaclab_teleop import XrCfg
 
-    def _configure_openxr(self) -> None:
-        from isaaclab_teleop import XrCfg
+            # Static world anchor behind the shared stand, facing along the table's +Y axis.
+            self.xr = XrCfg(anchor_pos=(0.0, -0.75, 0.0))
 
+    def _configure_pose_control(self) -> None:
+        from isaaclab_arena.embodiments.sharpa_iiwa14_mimic import SharpaIiwa14MimicEnv
         from isaaclab_arena.embodiments.sharpa_iiwa14_xr_action import SharpaIiwa14XrActionCfg
-        from isaaclab_arena.embodiments.sharpa_iiwa14_xr_input import FLEX_JOINT_SUFFIXES
+        from isaaclab_arena.utils.sharpa_iiwa14_schema import FLEX_JOINT_SUFFIXES
 
         def action(side: str) -> SharpaIiwa14XrActionCfg:
             return SharpaIiwa14XrActionCfg(
@@ -185,8 +190,7 @@ class SharpaIiwa14(EmbodimentBase):
             right_hand_tracking = action("right")
 
         self.action_config = SharpaIiwa14XrActionsCfg()
-        # Static world anchor behind the shared stand, facing along the table's +Y axis.
-        self.xr = XrCfg(anchor_pos=(0.0, -0.75, 0.0))
+        self.mimic_env = SharpaIiwa14MimicEnv
 
     def _configure_physics_backend(self, backend: PhysicsBackend) -> None:
         assert backend is PhysicsBackend.PHYSX, "The Sharpa IIWA14 embodiment currently supports PhysX only."
