@@ -86,15 +86,16 @@ def _test_sharpa_xr_tracking(simulation_app):
         for side, x in (("left", -0.29), ("right", 0.29)):
             arm = env.unwrapped.scene[f"{side}_arm"]
             palm_ids, _ = arm.find_bodies(f"{side}_hand_C_MC")
-            torch.testing.assert_close(arm.data.root_link_pos_w.torch[0, 2], action.new_tensor(0.80), atol=1e-3, rtol=0)
-            positions = arm.data.body_link_pos_w.torch[0]
-            torch.testing.assert_close(positions[palm_ids[0]], action.new_tensor([x, 0.317, 1.429]), atol=0.02, rtol=0)
+            root_pos = arm.data.root_link_pos_w.torch[0] - env.unwrapped.scene.env_origins[0]
+            torch.testing.assert_close(root_pos, action.new_tensor([x, -0.11, 0.84]), atol=1e-3, rtol=0)
+            positions = arm.data.body_link_pos_w.torch[0] - env.unwrapped.scene.env_origins[0]
+            torch.testing.assert_close(positions[palm_ids[0]], action.new_tensor([x, 0.433, 1.201]), atol=0.02, rtol=0)
             link_ids, _ = arm.find_bodies(["iiwa14_link_2", "iiwa14_link_4", "iiwa14_link_6"], preserve_order=True)
             shoulder, elbow, wrist = positions[link_ids]
-            upper_arm = torch.nn.functional.normalize(elbow - shoulder, dim=0)
-            forearm = torch.nn.functional.normalize(wrist - elbow, dim=0)
-            assert upper_arm[2] > 0.95  # Near vertical.
-            assert forearm[1] > 0.99 and forearm[2].abs() < 0.08  # Forward and near horizontal.
+            # The elbow is the peak: both segments extend forward, one rising and the other descending.
+            assert shoulder[1] < elbow[1] < wrist[1]
+            assert elbow[2] - shoulder[2] > 0.25
+            assert elbow[2] - wrist[2] > 0.18
             palm_links[side] = (arm, palm_ids[0])
             palms[side] = matrix_from_quat(arm.data.body_link_quat_w.torch[0, palm_ids[0]])
             bases[side] = matrix_from_quat(arm.data.root_link_quat_w.torch[0])
@@ -113,7 +114,8 @@ def _test_sharpa_xr_tracking(simulation_app):
         assert left.processed_actions[0, 7 + 3] > left_home[0, 7 + 3]
         assert left.processed_actions[0, -1] > left_home[0, -1]  # Thumb CMC_AA
         torch.testing.assert_close(right.processed_actions, right_home)
-        assert (left.processed_actions[:, :7] - left_home[:, :7]).abs().max() <= 1.2 * env.unwrapped.step_dt + 1e-6
+        max_step = 2.4 * env.unwrapped.step_dt
+        assert (left.processed_actions[:, :7] - left_home[:, :7]).abs().max() <= max_step + 1e-6
         target = left.processed_actions.clone()
 
         # A headset recenter, followed by valid tracking in another pose, holds and rebases.

@@ -26,18 +26,20 @@ _USD_NAMES = {
     "left": "iiwa14_left_sharpa_adjusted_restricted.usd",
     "right": "iiwa14_right_sharpa_mirror_restricted.usd",
 }
-STAND_HEIGHT = 0.80
+STAND_HEIGHT = 0.84
 _ARM_SCALE = 0.80
-_STAND_Y = -0.23
+# The near tabletop edge is at Y=0.169 m and the stand ends at Y=0.04 m.
+_STAND_Y = -0.11
 _MOUNT_X = {"left": -0.29, "right": 0.29}
 _ARM_JOINTS = tuple(f"iiwa14_joint_{i}" for i in range(1, 8))
 _BASE_YAW_DEG = {"left": -90.0, "right": 90.0}
 # The left base is turned 180 degrees relative to the right. Reverse the left
-# pitch joints and add 180 degrees of wrist roll to recover the same palms-up
-# carry pose using the native flange. Neither arm needs a reflected transform.
+# pitch joints and add 180 degrees of wrist roll for the same palms-up pose.
+# The upper arm rises over the base and the forearm slopes down 43 degrees,
+# putting the elbow at the peak of an inverted V and the palm 20 cm above the tabletop.
 _ARM_HOME_DEG = {
-    "left": (0.0, -15.0, 0.0, 72.0, 0.0, -3.0, 75.0),
-    "right": (0.0, 15.0, 0.0, -72.0, 0.0, 3.0, -105.0),
+    "left": (0.0, -30.0, 0.0, 103.0, 0.0, 43.0, 75.0),
+    "right": (0.0, 30.0, 0.0, -103.0, 0.0, -43.0, -105.0),
 }
 _HAND_SUFFIXES = (
     "1_thumb_CMC_FE",
@@ -188,6 +190,9 @@ class SharpaIiwa14(EmbodimentBase):
                 arm_joints=list(_ARM_JOINTS),
                 finger_joints=[f"{side}_{suffix}" for suffix in TRACKED_FINGER_JOINT_SUFFIXES],
                 palm_body=f"{side}_hand_C_MC",
+                # Env-local bounds cover the tray and this arm's pickup slot on the 1 m table.
+                workspace_min=(_MOUNT_X[side] - 0.37, 0.08, 1.02),
+                workspace_max=(_MOUNT_X[side] + 0.37, 0.58, 1.50),
             )
 
         @configclass

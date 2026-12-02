@@ -88,11 +88,9 @@ class SharpaIiwa14XrAction(ActionTerm):
         self._palm_ref = torch.zeros_like(self._prev_wrist)
         self._finger_ref = torch.zeros_like(self._raw_actions[:, FINGER_BENDS])
         self._finger_target_ref = torch.zeros_like(self._finger_ref)
-        self._home_pos_w = torch.zeros_like(self._raw_actions[:, :3])
-        # The palms start higher and farther back in the carry pose. Keep the
-        # 1 m tabletop and the forward pickup slots within the goal envelope.
-        self._workspace_low = self._home_pos_w.new_tensor((-0.32, -0.22, -0.44))
-        self._workspace_high = self._home_pos_w.new_tensor((0.32, 0.38, 0.25))
+        self._gravity = self._target.new_zeros((self.num_envs, self._num_arm))
+        self._workspace_min = self._target.new_tensor(cfg.workspace_min)
+        self._workspace_max = self._target.new_tensor(cfg.workspace_max)
 
     @property
     def action_dim(self) -> int:
@@ -116,10 +114,11 @@ class SharpaIiwa14XrAction(ActionTerm):
     def process_actions(self, actions: torch.Tensor) -> None:
         self._raw_actions[:] = actions
         data = self._asset.data
+        # Refresh arm gravity feedforward once per control step, not at every physics substep.
+        torch.index_select(data.gravity_compensation_forces.torch, -1, self._arm_columns, out=self._gravity)
         p_W_P = data.body_link_pos_w.torch[:, self._palm_id]
         q_W_P = data.body_link_quat_w.torch[:, self._palm_id]
         initialize = ~self._initialized
-        self._home_pos_w[initialize] = p_W_P[initialize]
         self._target[initialize] = data.default_joint_pos.torch[:, self._joint_ids][initialize]
         self._initialized[:] = True
 
@@ -170,13 +169,14 @@ class SharpaIiwa14XrAction(ActionTerm):
 
     def _update_arm(self, moving, p_goal, q_goal, p_W_P, q_W_P) -> None:
         data = self._asset.data
-        p_goal = p_goal.clamp(self._home_pos_w + self._workspace_low, self._home_pos_w + self._workspace_high)
-        self.command_actions[moving, :3] = (p_goal - self._env.scene.env_origins)[moving]
+        origin_w = self._env.scene.env_origins
+        p_goal_e = (p_goal - origin_w).clamp(self._workspace_min, self._workspace_max)
+        self.command_actions[moving, :3] = p_goal_e[moving]
         self.command_actions[moving, 3:7] = standardize_quat(q_goal[moving])
         self.command_actions[moving, FINGERS_VALID] += MOVE_ARM
-        p_goal = p_W_P + _limit_norm(p_goal - p_W_P, 0.035)
+        p_goal = p_W_P + _limit_norm(p_goal_e + origin_w - p_W_P, 0.055)
         rotation_error = axis_angle_from_quat(quat_mul(q_goal, quat_conjugate(q_W_P)))
-        rotation_error = _limit_norm(rotation_error, 0.16)
+        rotation_error = _limit_norm(rotation_error, 0.24)
         q_goal = quat_mul(quat_from_angle_axis(rotation_error.norm(dim=-1), rotation_error), q_W_P)
         # Invalid rows still go through the batched solver; send the current pose for those rows.
         p_goal = torch.where(moving[:, None], p_goal, p_W_P)
@@ -194,7 +194,12 @@ class SharpaIiwa14XrAction(ActionTerm):
         position = data.joint_pos.torch[:, self._arm_ids]
         desired = self._ik.compute(p_B_P, q_B_P, jac_b, position)
         self._slew_target(
-            self._target[:, : self._num_arm], desired, data.soft_joint_pos_limits.torch[:, self._arm_ids], moving, 1.2
+            self._target[:, : self._num_arm],
+            desired,
+            data.soft_joint_pos_limits.torch[:, self._arm_ids],
+            moving,
+            self.cfg.arm_speed_rad_s,
+            coordinated=True,
         )
 
     def _update_fingers(self, actions: torch.Tensor, wrist_valid: torch.Tensor, command_fingers: torch.Tensor) -> None:
@@ -213,18 +218,20 @@ class SharpaIiwa14XrAction(ActionTerm):
         self._slew_target(target, desired, limits, moving, 3.0)
         self._fingers_tracked[:] = valid
 
-    def _slew_target(self, target, desired, limits, moving, speed_rad_s: float) -> None:
+    def _slew_target(self, target, desired, limits, moving, speed_rad_s: float, *, coordinated: bool = False) -> None:
         bounded = desired.clamp(limits[..., 0], limits[..., 1])
         step = speed_rad_s * self._env.step_dt
-        update = (bounded - target).clamp(-step, step)
+        update = bounded - target
+        if coordinated:
+            # Keep the direction of the joint-space IK update when limiting the arm's speed.
+            update = update * (step / update.abs().amax(dim=-1, keepdim=True).clamp_min(step))
+        else:
+            update = update.clamp(-step, step)
         target += torch.where(moving[:, None] & torch.isfinite(update), update, 0.0)
 
     def apply_actions(self) -> None:
         self._asset.set_joint_position_target_index(target=self._target, joint_ids=self._joint_ids)
-        # Differential IK targets the measured joints when the palm is on goal; without
-        # feedforward the drives then need a pose error to generate holding torque.
-        gravity = self._asset.data.gravity_compensation_forces.torch.index_select(-1, self._arm_columns)
-        self._asset.set_joint_effort_target_index(target=gravity, joint_ids=self._arm_ids)
+        self._asset.set_joint_effort_target_index(target=self._gravity, joint_ids=self._arm_ids)
 
 
 @configclass
@@ -233,5 +240,11 @@ class SharpaIiwa14XrActionCfg(ActionTermCfg):
     arm_joints: list[str] = MISSING
     finger_joints: list[str] = MISSING
     palm_body: str = MISSING
+    workspace_min: tuple[float, float, float] = MISSING
+    """Lower XYZ palm goal bounds in the environment frame, in meters."""
+    workspace_max: tuple[float, float, float] = MISSING
+    """Upper XYZ palm goal bounds in the environment frame, in meters."""
+    arm_speed_rad_s: float = 2.4
+    """Maximum commanded angular rate per arm joint, in radians per second."""
     translation_scale: float = 1.0
     """Robot palm displacement per meter of tracked wrist displacement."""
