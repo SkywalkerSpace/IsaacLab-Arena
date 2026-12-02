@@ -41,6 +41,8 @@ class GR1TwoArmDrawerCleanupEnvironmentCfg(ArenaEnvironmentCfg):
     embodiment: str = "gr1_pink"
     teleop_device: str | None = None
     episode_length_s: float = 10.0
+    finger_effort_limit: float = 10.0
+    """Per-finger-joint drive torque limit [N m] for the left hand only; preserve right-hand defaults."""
     randomize_object_poses: bool = True
     """Randomize object positions and rotations within the configured reset ranges."""
     randomization_seed: int | None = 42
@@ -71,6 +73,7 @@ class GR1TwoArmDrawerCleanupEnvironmentCfg(ArenaEnvironmentCfg):
                 f"got {self.embodiment!r}."
             )
         for name in (
+            "finger_effort_limit",
             "success_max_xy_distance",
             "success_max_height_difference",
             "success_max_speed",
@@ -589,6 +592,11 @@ class GR1TwoArmDrawerCleanupEnvironment(ArenaEnvironmentFactory[GR1TwoArmDrawerC
         embodiment.arm_mode = ArmMode.DUAL_ARM
         embodiment.mimic_env = DrawerCleanupMimicEnv
         embodiment.scene_config.robot = source_scene.robot.copy()
+        assert "left-hand" in embodiment.scene_config.robot.actuators, "Missing GR1 left-hand actuator"
+        actuator = embodiment.scene_config.robot.actuators["left-hand"]
+        # Limit only the left hand; preserve right-hand defaults and both hands' gains.
+        actuator.effort_limit = cfg.finger_effort_limit
+        actuator.effort_limit_sim = cfg.finger_effort_limit
         # The source robot faces +Y. XR forward maps to +Y with an identity anchor;
         # FOLLOW_PRIM_SMOOTHED follows only pelvis yaw changes, not its initial yaw.
         embodiment.xr.anchor_rot = (0.0, 0.0, 0.0, 1.0)
