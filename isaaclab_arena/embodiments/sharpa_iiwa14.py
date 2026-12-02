@@ -14,7 +14,7 @@ from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.managers import ObservationGroupCfg, ObservationTermCfg, SceneEntityCfg
 from isaaclab.utils import configclass
-from isaaclab_physx.sim.schemas import PhysxArticulationRootPropertiesCfg
+from isaaclab_physx.sim.schemas import PhysxArticulationCfg
 
 from isaaclab_arena.assets.register import register_asset
 from isaaclab_arena.embodiments.common.arm_mode import ArmMode
@@ -68,7 +68,7 @@ def _make_arm(side: str) -> ArticulationCfg:
         spawn=sim_utils.UsdFileCfg(
             usd_path=str(_ASSET_DIR / _USD_NAMES[side]),
             fix_root_link=True,
-            articulation_props=[PhysxArticulationRootPropertiesCfg(enabled_self_collisions=False)],
+            articulation_props=[PhysxArticulationCfg(enabled_self_collisions=False)],
         ),
         init_state=ArticulationCfg.InitialStateCfg(
             pos=(_MOUNT_X[side], _STAND_Y, STAND_HEIGHT),
