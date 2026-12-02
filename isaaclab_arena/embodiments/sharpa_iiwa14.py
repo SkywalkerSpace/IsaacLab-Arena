@@ -33,13 +33,12 @@ _ARM_SCALE = 0.80
 _STAND_Y = -0.10
 _MOUNT_X = {"left": -0.25, "right": 0.25}
 _ARM_JOINTS = tuple(f"iiwa14_joint_{i}" for i in range(1, 8))
-_BASE_YAW_DEG = {"left": 90.0, "right": -90.0}
-# Left/right are from behind the stand facing +Y. At the 1 m stand height,
-# the palms start at Z ~= 1.20 m, vertical and facing each other, with thumbs up.
-# Choose the base yaws and pitch signs that leave J7 at -15 rather than +165 degrees.
+_BASE_YAW_DEG = {"left": 115.0, "right": -115.0}
+# Facing +Y from behind the stand, the elbows sit ~0.10 m outboard of the mounts.
+# The palms stay in front at (±0.25, 0.41, 1.20) m, vertical and facing each other, thumbs up.
 _ARM_HOME_DEG = {
-    "left": (0.0, 52.0, 0.0, -106.0, 0.0, -68.0, -15.0),
-    "right": (0.0, -52.0, 0.0, 106.0, 0.0, 68.0, -15.0),
+    "left": (-3.8, 60.0, -38.5, -108.3, -0.5, -72.2, 17.8),
+    "right": (3.8, -60.0, 38.5, 108.3, 0.5, 72.2, -47.8),
 }
 _HAND_SUFFIXES = (
     "1_thumb_CMC_FE",
@@ -221,14 +220,16 @@ class SharpaIiwa14(EmbodimentBase):
         from isaaclab_arena.utils.sharpa_iiwa14_schema import TRACKED_FINGER_JOINT_SUFFIXES
 
         def action(side: str) -> SharpaIiwa14XrActionCfg:
+            # Keep the tabletop workspace fixed when moving the arm mounts.
+            workspace_x = -0.25 if side == "left" else 0.25
             return SharpaIiwa14XrActionCfg(
                 asset_name=f"{side}_arm",
                 arm_joints=list(_ARM_JOINTS),
                 finger_joints=[f"{side}_{suffix}" for suffix in TRACKED_FINGER_JOINT_SUFFIXES],
                 palm_body=f"{side}_hand_C_MC",
                 # Env-local bounds cover the tray and this arm's pickup slot on the 1 m table.
-                workspace_min=(_MOUNT_X[side] - 0.37, 0.08, 1.02),
-                workspace_max=(_MOUNT_X[side] + 0.37, 0.58, 1.50),
+                workspace_min=(workspace_x - 0.37, 0.08, 1.02),
+                workspace_max=(workspace_x + 0.37, 0.58, 1.50),
             )
 
         @configclass

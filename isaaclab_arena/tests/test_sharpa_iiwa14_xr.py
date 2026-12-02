@@ -83,6 +83,7 @@ def _test_sharpa_xr_tracking(simulation_app):
 
         bases = {}
         palm_links = {}
+        forearm_links = {}
         scene = env.unwrapped.scene
         for side in ("left", "right"):
             arm = scene[f"{side}_arm"]
@@ -103,21 +104,23 @@ def _test_sharpa_xr_tracking(simulation_app):
             torch.testing.assert_close(root_pos, action.new_tensor(arm.cfg.init_state.pos), atol=1e-3, rtol=0)
             positions = arm.data.body_link_pos_w.torch[0] - scene.env_origins[0]
             palm_pos = positions[palm_ids[0]]
-            expected_palm = action.new_tensor([arm.cfg.init_state.pos[0], 0.425, 1.20])
+            sign = -1 if side == "left" else 1
+            expected_palm = action.new_tensor([sign * 0.25, 0.41, 1.20])
             torch.testing.assert_close(palm_pos, expected_palm, atol=0.02, rtol=0)
             link_ids, _ = arm.find_bodies(["iiwa14_link_2", "iiwa14_link_4", "iiwa14_link_6"], preserve_order=True)
             shoulder, elbow, wrist = positions[link_ids]
             # The upper arm rises and the forearm slopes down toward the table.
             assert shoulder[1] < elbow[1] < wrist[1]
             assert elbow[2] > shoulder[2] and elbow[2] > wrist[2]
+            assert sign * (elbow[0] - root_pos[0]) > 0.08
+            forearm_links[side] = (arm, link_ids[1:])
             palm_links[side] = (arm, palm_ids[0])
             palm_axes = matrix_from_quat(arm.data.body_link_quat_w.torch[0, palm_ids[0]])
             bases[side] = matrix_from_quat(arm.data.root_link_quat_w.torch[0])
-            inward = 1 if side == "left" else -1
-            torch.testing.assert_close(palm_axes[:, 0], action.new_tensor([inward, 0, 0]), atol=0.03, rtol=0)
+            assert bases[side][0, 0] < 0  # Left +X and right -X tilt outward in world XY.
+            torch.testing.assert_close(palm_axes[:, 0], action.new_tensor([-sign, 0, 0]), atol=0.03, rtol=0)
             torch.testing.assert_close(palm_axes[:, 2], action.new_tensor([0, 1, 0]), atol=0.03, rtol=0)
-        yaw_180 = action.new_tensor([-1, -1, 1]).diag()
-        torch.testing.assert_close(bases["left"], yaw_180 @ bases["right"], atol=1e-3, rtol=0)
+        torch.testing.assert_close(bases["left"], bases["right"].T, atol=1e-3, rtol=0)
 
         action[:, :HAND_ACTION_DIM] = action.new_tensor(left_neutral)
         env.step(action)
@@ -180,6 +183,29 @@ def _test_sharpa_xr_tracking(simulation_app):
             q_error = quat_mul(q_goal, quat_conjugate(arm.data.body_link_quat_w.torch[0, palm_id]))
             assert p_error.norm().item() < 0.02, f"{side} palm position error: {p_error}"
             assert axis_angle_from_quat(q_error).norm().item() < 0.12, f"{side} palm orientation error: {q_error}"
+
+        # Both wrists reach toward their own pickup slots at once. Check the elbow and
+        # wrist link positions throughout the descent, not just the palm goals.
+        env.reset()
+        hands[0] = action.new_tensor(left_neutral)
+        hands[1] = action.new_tensor(neutral)
+        env.step(action)
+        pickup_goals = action.new_tensor([[-0.15, 0.45, 1.11], [0.15, 0.45, 1.11]])
+        pickup_start_w = torch.stack(
+            [arm.data.body_link_pos_w.torch[0, palm_id] for arm, palm_id in palm_links.values()]
+        )
+        displacement = pickup_goals + scene.env_origins[0] - pickup_start_w
+        for step in range(100):
+            if step < 10:
+                hands[:, :3] += displacement / 10
+            env.step(action)
+            for sign, (arm, link_ids) in zip((-1, 1), forearm_links.values()):
+                elbow_x, wrist_x = arm.data.body_link_pos_w.torch[0, link_ids, 0] - scene.env_origins[0, 0]
+                assert sign * elbow_x > 0.26
+                assert sign * wrist_x > 0.09
+        for i, (arm, palm_id) in enumerate(palm_links.values()):
+            actual = arm.data.body_link_pos_w.torch[0, palm_id] - scene.env_origins[0]
+            torch.testing.assert_close(actual, pickup_goals[i], atol=0.02, rtol=0)
     finally:
         env.close()
         if arena.name in gym.registry:
