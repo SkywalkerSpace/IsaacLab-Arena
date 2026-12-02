@@ -11,7 +11,7 @@ from isaaclab_arena.tests.utils.persistent_simulation_app import run_function_wi
 def _test_sharpa_xr_tracking(simulation_app):
     import gymnasium as gym
     import torch
-    from isaaclab.utils.math import matrix_from_quat
+    from isaaclab.utils.math import axis_angle_from_quat, matrix_from_quat, quat_conjugate, quat_mul
 
     from isaaclab_arena.assets.registries import DeviceRegistry
     from isaaclab_arena.embodiments.sharpa_iiwa14_xr_input import (
@@ -36,6 +36,8 @@ def _test_sharpa_xr_tracking(simulation_app):
     orientations = np.tile([0.0, 0.0, 0.0, 1.0], (26, 1))
     valid = np.ones(26, dtype=bool)
     neutral = encode_hand(joints, orientations, valid, "right")
+    # Synthetic left skeleton (opposite chirality); robot poses are never reflected.
+    left_neutral = encode_hand(joints * [-1, 1, 1], orientations, valid, "left")
     assert neutral[WRIST_VALID] == neutral[FINGERS_VALID] == 1
     np.testing.assert_allclose(neutral[FINGER_BENDS], 0.0, atol=1e-6)
 
@@ -45,14 +47,14 @@ def _test_sharpa_xr_tracking(simulation_app):
     np.testing.assert_allclose(tilted[FINGER_BENDS][:-1], 0.0, atol=1e-6)
     np.testing.assert_allclose(tilted[FINGER_BENDS][-1], np.arctan(0.25), atol=1e-6)
 
-    # Curl the index and sweep the base toward the palm; the mirrored hand must give the same angles.
+    # The same index curl and thumb sweep should give equivalent bends on either human hand.
     joints[2:6] += np.arange(4)[:, None] * [0.0, 0.0, -0.01]
     joints[8:11] = [[-0.015, 0.04, z] for z in (-0.02, -0.04, -0.06)]
     bent = encode_hand(joints, orientations, valid, "right")
     np.testing.assert_allclose(bent[FINGER_BENDS][0], np.arctan(0.5), atol=1e-6)
     np.testing.assert_allclose(bent[FINGER_BENDS][3], np.pi / 2, atol=1e-6)
-    mirrored = encode_hand(joints * [-1, 1, 1], orientations, valid, "left")
-    np.testing.assert_allclose(mirrored[FINGER_BENDS], bent[FINGER_BENDS], atol=1e-6)
+    left_bent = encode_hand(joints * [-1, 1, 1], orientations, valid, "left")
+    np.testing.assert_allclose(left_bent[FINGER_BENDS], bent[FINGER_BENDS], atol=1e-6)
     valid[8] = False
     partial = encode_hand(joints, orientations, valid, "right")
     assert partial[WRIST_VALID] == 1 and partial[FINGERS_VALID] == 0
@@ -79,6 +81,8 @@ def _test_sharpa_xr_tracking(simulation_app):
         right_home = right.processed_actions.clone()
 
         palms = {}
+        bases = {}
+        palm_links = {}
         for side, x in (("left", -0.29), ("right", 0.29)):
             arm = env.unwrapped.scene[f"{side}_arm"]
             palm_ids, _ = arm.find_bodies(f"{side}_hand_C_MC")
@@ -91,16 +95,18 @@ def _test_sharpa_xr_tracking(simulation_app):
             forearm = torch.nn.functional.normalize(wrist - elbow, dim=0)
             assert upper_arm[2] > 0.95  # Near vertical.
             assert forearm[1] > 0.99 and forearm[2].abs() < 0.08  # Forward and near horizontal.
+            palm_links[side] = (arm, palm_ids[0])
             palms[side] = matrix_from_quat(arm.data.body_link_quat_w.torch[0, palm_ids[0]])
+            bases[side] = matrix_from_quat(arm.data.root_link_quat_w.torch[0])
             torch.testing.assert_close(palms[side][:, 0], action.new_tensor([0, 0, 1]), atol=0.03, rtol=0)
-        mirror_world = action.new_tensor([-1, 1, 1]).diag()
-        mirror_local = action.new_tensor([1, -1, 1]).diag()
-        torch.testing.assert_close(palms["left"], mirror_world @ palms["right"] @ mirror_local, atol=0.03, rtol=0)
+        yaw_180 = action.new_tensor([-1, -1, 1]).diag()
+        torch.testing.assert_close(bases["left"], yaw_180 @ bases["right"], atol=1e-3, rtol=0)
+        torch.testing.assert_close(palms["left"], palms["right"], atol=0.03, rtol=0)
 
-        action[:, :HAND_ACTION_DIM] = action.new_tensor(neutral)
+        action[:, :HAND_ACTION_DIM] = action.new_tensor(left_neutral)
         env.step(action)
         torch.testing.assert_close(left.processed_actions, left_home)
-        action[:, :HAND_ACTION_DIM] = action.new_tensor(mirrored)
+        action[:, :HAND_ACTION_DIM] = action.new_tensor(left_bent)
         action[:, 2] += 0.03
         env.step(action)
         assert (left.processed_actions[:, :7] - left_home[:, :7]).abs().max() > 1e-5
@@ -126,6 +132,35 @@ def _test_sharpa_xr_tracking(simulation_app):
         env.reset()
         env.step(action)
         torch.testing.assert_close(left.processed_actions, left_home)
+
+        # Both arms must physically follow the same world-space wrist motion, not just change joint targets.
+        env.reset()
+        action[0] = action.new_tensor(np.concatenate((left_neutral, neutral)))
+        palm_refs = {}
+        for side, (arm, palm_id) in palm_links.items():
+            p = arm.data.body_link_pos_w.torch[0, palm_id].clone()
+            q = arm.data.body_link_quat_w.torch[0, palm_id].clone()
+            palm_refs[side] = (p, q)
+        env.step(action)  # Calibrate at the current simulated palm pose.
+        hands = action.view(2, HAND_ACTION_DIM)
+        displacement = action.new_tensor([0.07, 0.02, -0.08])
+        rotation = action.new_tensor([0.0, 0.0, np.sin(0.15), np.cos(0.15)])
+        hands[:, :3] += displacement
+        hands[:, 3:7] = rotation
+        for _ in range(120):
+            env.step(action)
+
+        for side, (arm, palm_id) in palm_links.items():
+            p_ref, q_ref = palm_refs[side]
+            p_goal = p_ref + displacement
+            q_goal = quat_mul(rotation, q_ref)
+            arm_term = manager.get_term(f"{side}_hand_tracking")
+            command_p = arm_term.command_actions[0, :3] + env.unwrapped.scene.env_origins[0]
+            torch.testing.assert_close(command_p, p_goal, atol=1e-4, rtol=0)
+            p_error = p_goal - arm.data.body_link_pos_w.torch[0, palm_id]
+            q_error = quat_mul(q_goal, quat_conjugate(arm.data.body_link_quat_w.torch[0, palm_id]))
+            assert p_error.norm().item() < 0.02, f"{side} palm position error: {p_error}"
+            assert axis_angle_from_quat(q_error).norm().item() < 0.12, f"{side} palm orientation error: {q_error}"
     finally:
         env.close()
         if arena.name in gym.registry:

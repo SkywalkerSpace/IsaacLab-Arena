@@ -23,7 +23,7 @@ from isaaclab_arena.utils.physics_backend import PhysicsBackend
 
 _ASSET_DIR = Path(__file__).resolve().parents[2] / "assets" / "usd"
 _USD_NAMES = {
-    "left": "iiwa14_left_sharpa_tray.usda",
+    "left": "iiwa14_left_sharpa_adjusted_restricted.usd",
     "right": "iiwa14_right_sharpa_mirror_restricted.usd",
 }
 STAND_HEIGHT = 0.80
@@ -31,11 +31,12 @@ _ARM_SCALE = 0.80
 _STAND_Y = -0.23
 _MOUNT_X = {"left": -0.29, "right": 0.29}
 _ARM_JOINTS = tuple(f"iiwa14_joint_{i}" for i in range(1, 8))
-# Tray-carry posture: upper arm leans 15 degrees forward from vertical; forearm
-# is 3 degrees above horizontal to avoid starting with a straight wrist (joint 6).
-# Opposite wrist rolls account for the left USD's flange offset and leave both palms facing up.
+_BASE_YAW_DEG = {"left": -90.0, "right": 90.0}
+# The left base is turned 180 degrees relative to the right. Reverse the left
+# pitch joints and add 180 degrees of wrist roll to recover the same palms-up
+# carry pose using the native flange. Neither arm needs a reflected transform.
 _ARM_HOME_DEG = {
-    "left": (0.0, 15.0, 0.0, -72.0, 0.0, 3.0, 105.0),
+    "left": (0.0, -15.0, 0.0, 72.0, 0.0, -3.0, 75.0),
     "right": (0.0, 15.0, 0.0, -72.0, 0.0, 3.0, -105.0),
 }
 _HAND_SUFFIXES = (
@@ -70,6 +71,7 @@ def _hand_joints(side: str) -> list[str]:
 
 def _make_arm(side: str) -> ArticulationCfg:
     arm_home = dict(zip(_ARM_JOINTS, map(math.radians, _ARM_HOME_DEG[side])))
+    half_yaw = math.radians(_BASE_YAW_DEG[side]) / 2
     return ArticulationCfg(
         prim_path=f"{{ENV_REGEX_NS}}/{side.title()}Arm",
         spawn=sim_utils.UsdFileCfg(
@@ -80,7 +82,7 @@ def _make_arm(side: str) -> ArticulationCfg:
         ),
         init_state=ArticulationCfg.InitialStateCfg(
             pos=(_MOUNT_X[side], _STAND_Y, STAND_HEIGHT),
-            rot=(0.0, 0.0, math.sin(math.pi / 4), math.cos(math.pi / 4)),  # XYZW
+            rot=(0.0, 0.0, math.sin(half_yaw), math.cos(half_yaw)),  # XYZW
             joint_pos=arm_home | dict.fromkeys(_hand_joints(side), 0.0),
             joint_vel={".*": 0.0},
         ),

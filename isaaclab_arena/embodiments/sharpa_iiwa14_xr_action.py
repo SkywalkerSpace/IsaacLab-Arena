@@ -64,10 +64,19 @@ class SharpaIiwa14XrAction(ActionTerm):
         self._num_arm = len(self._arm_ids)
         self._arm_columns = torch.tensor(self._arm_ids, dtype=torch.long, device=self.device)
         self._ik = DifferentialIKController(
-            DifferentialIKControllerCfg(command_type="pose", ik_method="dls", ik_params={"lambda_val": 0.08}),
+            DifferentialIKControllerCfg(
+                command_type="pose",
+                ik_method="dls",
+                ik_params={"lambda_val": 0.04},
+                # Favor reaching the palm position when the requested wrist rotation conflicts with it.
+                orientation_weight=0.25,
+                joint_limit_avoidance_gain=0.02,
+            ),
             self.num_envs,
             self.device,
         )
+        arm_limits = self._asset.data.soft_joint_pos_limits.torch[0, self._arm_ids]
+        self._ik.set_joint_pos_limits(arm_limits[:, 0], arm_limits[:, 1])
         self._raw_actions = torch.zeros((self.num_envs, HAND_ACTION_DIM), device=self.device)
         self.command_actions = torch.zeros_like(self._raw_actions)
         self._target = torch.zeros((self.num_envs, len(self._joint_ids)), device=self.device)
@@ -212,6 +221,10 @@ class SharpaIiwa14XrAction(ActionTerm):
 
     def apply_actions(self) -> None:
         self._asset.set_joint_position_target_index(target=self._target, joint_ids=self._joint_ids)
+        # Differential IK targets the measured joints when the palm is on goal; without
+        # feedforward the drives then need a pose error to generate holding torque.
+        gravity = self._asset.data.gravity_compensation_forces.torch.index_select(-1, self._arm_columns)
+        self._asset.set_joint_effort_target_index(target=gravity, joint_ids=self._arm_ids)
 
 
 @configclass
@@ -220,5 +233,5 @@ class SharpaIiwa14XrActionCfg(ActionTermCfg):
     arm_joints: list[str] = MISSING
     finger_joints: list[str] = MISSING
     palm_body: str = MISSING
-    translation_scale: float = 0.85
+    translation_scale: float = 1.0
     """Robot palm displacement per meter of tracked wrist displacement."""
