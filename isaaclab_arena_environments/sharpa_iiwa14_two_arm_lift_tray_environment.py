@@ -47,8 +47,8 @@ class SharpaIiwa14TwoArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
     def __post_init__(self) -> None:
         if self.embodiment != "sharpa_iiwa14":
             raise ValueError(f"This task requires the 'sharpa_iiwa14' embodiment; got {self.embodiment!r}.")
-        if self.teleop_device is not None:
-            raise ValueError("Sharpa IIWA14 does not yet support teleoperation; omit --arena_teleop_device.")
+        if self.teleop_device not in (None, "openxr"):
+            raise ValueError("Sharpa IIWA14 supports only 'openxr' for teleoperation.")
         assert self.randomization_seed is None or (
             isinstance(self.randomization_seed, int) and 0 <= self.randomization_seed < 2**63
         ), "randomization_seed must be None or an integer in [0, 2**63)"
@@ -264,7 +264,10 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
             def get_mimic_env_cfg(self, arm_mode):
                 raise NotImplementedError("Sharpa IIWA14 Mimic is not yet configured; omit --mimic.")
 
-        embodiment = self.asset_registry.get_asset_by_name(cfg.embodiment)(enable_cameras=cfg.enable_cameras)
+        embodiment = self.asset_registry.get_asset_by_name(cfg.embodiment)(
+            enable_cameras=cfg.enable_cameras, enable_openxr=cfg.teleop_device == "openxr"
+        )
+        teleop_device = self.device_registry.get_device_by_name(cfg.teleop_device)() if cfg.teleop_device else None
         embodiment.observation_config.policy = combine_configclass_instances(
             "SharpaIiwa14LiftTrayPolicyCfg",
             embodiment.observation_config.policy,
@@ -296,5 +299,6 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
             embodiment=embodiment,
             scene=Scene(assets=[table, *tray_assets.values(), ground, light]),
             task=task,
+            teleop_device=teleop_device,
             env_cfg_callback=_configure_lift_tray,
         )

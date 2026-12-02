@@ -26,12 +26,16 @@ _USD_NAMES = {
     "left": "iiwa14_left_sharpa_adjusted_restricted.usd",
     "right": "iiwa14_right_sharpa_mirror_restricted.usd",
 }
-STAND_HEIGHT = 1.2
+STAND_HEIGHT = 1.0
 _STAND_Y = -0.23
 _MOUNT_X = {"left": -0.29, "right": 0.29}
 _ARM_JOINTS = tuple(f"iiwa14_joint_{i}" for i in range(1, 8))
-# Both arm chains are identical. A +90 degree yaw places the bend of the home pose toward table +Y.
-_ARM_HOME = (0.0, 1.2, 0.0, -1.4, 0.0, -0.15, 0.0)
+# The two hands have different collision geometry. Fit each home pose to 0.10 m of
+# finger mesh clearance above the 1.0 m tray tabletop, keeping both palms at Y=0.48 m.
+_ARM_HOME = {
+    "left": (0.0, 0.8043, 0.0, -1.5949, 0.0, -0.15, 0.0),
+    "right": (0.0, 0.7655, 0.0, -1.6048, 0.0, -0.15, 0.0),
+}
 _HAND_SUFFIXES = (
     "1_thumb_CMC_FE",
     "thumb_CMC_AA",
@@ -73,7 +77,7 @@ def _make_arm(side: str) -> ArticulationCfg:
         init_state=ArticulationCfg.InitialStateCfg(
             pos=(_MOUNT_X[side], _STAND_Y, STAND_HEIGHT),
             rot=(0.0, 0.0, math.sin(math.pi / 4), math.cos(math.pi / 4)),  # XYZW
-            joint_pos=dict(zip(_ARM_JOINTS, _ARM_HOME)) | dict.fromkeys(_hand_joints(side), 0.0),
+            joint_pos=dict(zip(_ARM_JOINTS, _ARM_HOME[side])) | dict.fromkeys(_hand_joints(side), 0.0),
             joint_vel={".*": 0.0},
         ),
         actuators={
@@ -152,11 +156,37 @@ class SharpaIiwa14(EmbodimentBase):
     name = "sharpa_iiwa14"
     default_arm_mode = ArmMode.DUAL_ARM
 
-    def __init__(self, enable_cameras: bool = False):
+    def __init__(self, enable_cameras: bool = False, enable_openxr: bool = False):
         super().__init__(enable_cameras=enable_cameras)
         self.scene_config = SharpaIiwa14SceneCfg()
         self.action_config = SharpaIiwa14JointActionsCfg()
         self.observation_config = SharpaIiwa14ObservationsCfg()
+        self.enable_openxr = enable_openxr
+        if enable_openxr:
+            self._configure_openxr()
+
+    def _configure_openxr(self) -> None:
+        from isaaclab_teleop import XrCfg
+
+        from isaaclab_arena.embodiments.sharpa_iiwa14_xr_action import SharpaIiwa14XrActionCfg
+        from isaaclab_arena.embodiments.sharpa_iiwa14_xr_input import FLEX_JOINT_SUFFIXES
+
+        def action(side: str) -> SharpaIiwa14XrActionCfg:
+            return SharpaIiwa14XrActionCfg(
+                asset_name=f"{side}_arm",
+                arm_joints=list(_ARM_JOINTS),
+                finger_joints=[f"{side}_{suffix}" for suffix in FLEX_JOINT_SUFFIXES],
+                palm_body=f"{side}_hand_C_MC",
+            )
+
+        @configclass
+        class SharpaIiwa14XrActionsCfg:
+            left_hand_tracking = action("left")
+            right_hand_tracking = action("right")
+
+        self.action_config = SharpaIiwa14XrActionsCfg()
+        # Static world anchor behind the shared stand, facing along the table's +Y axis.
+        self.xr = XrCfg(anchor_pos=(0.0, -0.75, 0.0))
 
     def _configure_physics_backend(self, backend: PhysicsBackend) -> None:
         assert backend is PhysicsBackend.PHYSX, "The Sharpa IIWA14 embodiment currently supports PhysX only."

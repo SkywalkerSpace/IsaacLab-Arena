@@ -55,6 +55,24 @@ class GR1T2PinkIsaacTeleopRetargeter(RetargetterBase):
 
 
 @register_retargeter
+class SharpaIiwa14OpenXRRetargeter(RetargetterBase):
+    """Dual-hand OpenXR pipeline for the Sharpa IIWA14 articulation pair."""
+
+    device = "openxr"
+    embodiment = "sharpa_iiwa14"
+
+    def get_pipeline_builder(self, embodiment: object) -> Callable:
+        from isaaclab_arena.embodiments.sharpa_iiwa14_xr_input import build_sharpa_openxr_pipeline
+
+        def build():
+            if not getattr(embodiment, "enable_openxr", False):
+                raise ValueError("Sharpa IIWA14 must be created with enable_openxr=True for the XR action layout.")
+            return build_sharpa_openxr_pipeline()
+
+        return build
+
+
+@register_retargeter
 class G1WbcPinkIsaacTeleopRetargeter(RetargetterBase):
     """Isaac Teleop pipeline builder for G1 WBC Pink (locomanipulation: wrist + TriHand + locomotion)."""
 
