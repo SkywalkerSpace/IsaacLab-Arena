@@ -13,6 +13,7 @@ import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.managers import ObservationGroupCfg, ObservationTermCfg, SceneEntityCfg
+from isaaclab.sim.utils import clone
 from isaaclab.utils import configclass
 from isaaclab_physx.sim.schemas import PhysxArticulationCfg
 
@@ -26,20 +27,19 @@ _USD_NAMES = {
     "left": "iiwa14_left_sharpa_adjusted_restricted.usd",
     "right": "iiwa14_right_sharpa_mirror_restricted.usd",
 }
-STAND_HEIGHT = 0.84
+STAND_HEIGHT = 1.00
 _ARM_SCALE = 0.80
 # The near tabletop edge is at Y=0.169 m and the stand ends at Y=0.04 m.
-_STAND_Y = -0.11
-_MOUNT_X = {"left": -0.29, "right": 0.29}
+_STAND_Y = -0.10
+_MOUNT_X = {"left": -0.25, "right": 0.25}
 _ARM_JOINTS = tuple(f"iiwa14_joint_{i}" for i in range(1, 8))
-_BASE_YAW_DEG = {"left": -90.0, "right": 90.0}
-# Approximate the reference's high elbow close to the base, with the forearm
-# sloping down toward the table and the palm level. Left/right are from behind
-# the stand facing +Y. The opposite base yaws require opposite pitch signs and
-# a 180-degree difference in wrist roll to keep both palms facing up.
+_BASE_YAW_DEG = {"left": 90.0, "right": -90.0}
+# Left/right are from behind the stand facing +Y. At the 1 m stand height,
+# the palms start at Z ~= 1.20 m, vertical and facing each other, with thumbs up.
+# Choose the base yaws and pitch signs that leave J7 at -15 rather than +165 degrees.
 _ARM_HOME_DEG = {
-    "left": (0.0, -22.0, 0.0, 106.0, 0.0, 38.0, 75.0),
-    "right": (0.0, 22.0, 0.0, -106.0, 0.0, -38.0, -105.0),
+    "left": (0.0, 52.0, 0.0, -106.0, 0.0, -68.0, -15.0),
+    "right": (0.0, -52.0, 0.0, 106.0, 0.0, 68.0, -15.0),
 }
 _HAND_SUFFIXES = (
     "1_thumb_CMC_FE",
@@ -71,12 +71,43 @@ def _hand_joints(side: str) -> list[str]:
     return [f"{side}_{suffix}" for suffix in _HAND_SUFFIXES]
 
 
+@clone
+def _spawn_arm(prim_path: str, cfg: sim_utils.UsdFileCfg, translation=None, orientation=None, **kwargs):
+    """Apply grip material to the hand subtree before cloning the arm."""
+    from pxr import Usd, UsdPhysics
+
+    arm = sim_utils.spawn_from_usd(prim_path, cfg, translation=translation, orientation=orientation, **kwargs)
+    palm = next(
+        (
+            prim
+            for prim in Usd.PrimRange(arm)
+            if prim.GetName().endswith("_hand_C_MC") and prim.HasAPI(UsdPhysics.RigidBodyAPI)
+        ),
+        None,
+    )
+    assert palm is not None, f"Missing Sharpa palm rigid body under {prim_path}"
+    stage = arm.GetStage()
+    # The collision meshes are instance proxies; make only the hand subtree editable.
+    sim_utils.make_uninstanceable(palm.GetPath(), stage=stage)
+    material_path = f"{prim_path}/HandGripMaterial"
+    material = sim_utils.RigidBodyMaterialCfg(
+        static_friction=2.0,
+        dynamic_friction=1.6,
+        restitution=0.0,
+        friction_combine_mode="max",
+    )
+    sim_utils.spawn_rigid_body_material(material_path, material)
+    sim_utils.bind_physics_material(palm.GetPath(), material_path, stage=stage)
+    return arm
+
+
 def _make_arm(side: str) -> ArticulationCfg:
     arm_home = dict(zip(_ARM_JOINTS, map(math.radians, _ARM_HOME_DEG[side])))
     half_yaw = math.radians(_BASE_YAW_DEG[side]) / 2
     return ArticulationCfg(
         prim_path=f"{{ENV_REGEX_NS}}/{side.title()}Arm",
         spawn=sim_utils.UsdFileCfg(
+            func=_spawn_arm,
             usd_path=str(_ASSET_DIR / _USD_NAMES[side]),
             scale=(_ARM_SCALE,) * 3,
             fix_root_link=True,
@@ -91,13 +122,18 @@ def _make_arm(side: str) -> ArticulationCfg:
         actuators={
             "arm": ImplicitActuatorCfg(
                 joint_names_expr=list(_ARM_JOINTS),
-                stiffness=600.0,
-                damping=50.0,
-                effort_limit_sim=300.0,
+                stiffness=800.0,
+                damping=55.0,
+                effort_limit_sim=10.0,
                 velocity_limit_sim=10.0,
             ),
-            # Keep the per-joint force limits authored in the USD.
-            "hand": ImplicitActuatorCfg(joint_names_expr=_hand_joints(side), stiffness=5.0, damping=0.2),
+            "hand": ImplicitActuatorCfg(
+                joint_names_expr=_hand_joints(side),
+                stiffness=14.0,
+                damping=0.45,
+                effort_limit_sim=5.0,
+                velocity_limit_sim=12.0,
+            ),
         },
     )
 

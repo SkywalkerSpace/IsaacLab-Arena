@@ -12,6 +12,7 @@ def _test_sharpa_xr_tracking(simulation_app):
     import gymnasium as gym
     import torch
     from isaaclab.utils.math import axis_angle_from_quat, matrix_from_quat, quat_conjugate, quat_mul
+    from pxr import Usd, UsdPhysics, UsdShade
 
     from isaaclab_arena.assets.registries import DeviceRegistry
     from isaaclab_arena.embodiments.sharpa_iiwa14_xr_input import (
@@ -80,31 +81,43 @@ def _test_sharpa_xr_tracking(simulation_app):
         left_home = left.processed_actions.clone()
         right_home = right.processed_actions.clone()
 
-        palms = {}
         bases = {}
         palm_links = {}
-        for side, x in (("left", -0.29), ("right", 0.29)):
-            arm = env.unwrapped.scene[f"{side}_arm"]
+        scene = env.unwrapped.scene
+        for side in ("left", "right"):
+            arm = scene[f"{side}_arm"]
+            arm_path = f"{scene.env_prim_paths[0]}/{side.title()}Arm"
+            arm_prim = scene.stage.GetPrimAtPath(arm_path)
+            palm_prim = next(
+                prim
+                for prim in Usd.PrimRange(arm_prim)
+                if prim.GetName() == f"{side}_hand_C_MC" and prim.HasAPI(UsdPhysics.RigidBodyAPI)
+            )
+            colliders = [prim for prim in Usd.PrimRange(palm_prim) if prim.HasAPI(UsdPhysics.CollisionAPI)]
+            assert colliders, f"{side} hand has no colliders"
+            for collider in colliders:
+                bound, _ = UsdShade.MaterialBindingAPI(collider).ComputeBoundMaterial("physics")
+                assert str(bound.GetPath()) == f"{arm_path}/HandGripMaterial"
             palm_ids, _ = arm.find_bodies(f"{side}_hand_C_MC")
-            root_pos = arm.data.root_link_pos_w.torch[0] - env.unwrapped.scene.env_origins[0]
-            torch.testing.assert_close(root_pos, action.new_tensor([x, -0.11, 0.84]), atol=1e-3, rtol=0)
-            positions = arm.data.body_link_pos_w.torch[0] - env.unwrapped.scene.env_origins[0]
-            torch.testing.assert_close(positions[palm_ids[0]], action.new_tensor([x, 0.409, 1.243]), atol=0.02, rtol=0)
+            root_pos = arm.data.root_link_pos_w.torch[0] - scene.env_origins[0]
+            torch.testing.assert_close(root_pos, action.new_tensor(arm.cfg.init_state.pos), atol=1e-3, rtol=0)
+            positions = arm.data.body_link_pos_w.torch[0] - scene.env_origins[0]
+            palm_pos = positions[palm_ids[0]]
+            expected_palm = action.new_tensor([arm.cfg.init_state.pos[0], 0.425, 1.20])
+            torch.testing.assert_close(palm_pos, expected_palm, atol=0.02, rtol=0)
             link_ids, _ = arm.find_bodies(["iiwa14_link_2", "iiwa14_link_4", "iiwa14_link_6"], preserve_order=True)
             shoulder, elbow, wrist = positions[link_ids]
-            # The upper arm rises close to the base; the forearm slopes down toward the table.
+            # The upper arm rises and the forearm slopes down toward the table.
             assert shoulder[1] < elbow[1] < wrist[1]
-            assert elbow[1] - shoulder[1] < 0.15
-            assert elbow[2] - shoulder[2] > 0.28
-            assert elbow[2] - wrist[2] > 0.17
+            assert elbow[2] > shoulder[2] and elbow[2] > wrist[2]
             palm_links[side] = (arm, palm_ids[0])
-            palms[side] = matrix_from_quat(arm.data.body_link_quat_w.torch[0, palm_ids[0]])
+            palm_axes = matrix_from_quat(arm.data.body_link_quat_w.torch[0, palm_ids[0]])
             bases[side] = matrix_from_quat(arm.data.root_link_quat_w.torch[0])
-            torch.testing.assert_close(palms[side][:, 0], action.new_tensor([0, 0, 1]), atol=0.03, rtol=0)
-            torch.testing.assert_close(palms[side][:, 2], action.new_tensor([0, 1, 0]), atol=0.03, rtol=0)
+            inward = 1 if side == "left" else -1
+            torch.testing.assert_close(palm_axes[:, 0], action.new_tensor([inward, 0, 0]), atol=0.03, rtol=0)
+            torch.testing.assert_close(palm_axes[:, 2], action.new_tensor([0, 1, 0]), atol=0.03, rtol=0)
         yaw_180 = action.new_tensor([-1, -1, 1]).diag()
         torch.testing.assert_close(bases["left"], yaw_180 @ bases["right"], atol=1e-3, rtol=0)
-        torch.testing.assert_close(palms["left"], palms["right"], atol=0.03, rtol=0)
 
         action[:, :HAND_ACTION_DIM] = action.new_tensor(left_neutral)
         env.step(action)
@@ -116,8 +129,10 @@ def _test_sharpa_xr_tracking(simulation_app):
         assert left.processed_actions[0, 7 + 3] > left_home[0, 7 + 3]
         assert left.processed_actions[0, -1] > left_home[0, -1]  # Thumb CMC_AA
         torch.testing.assert_close(right.processed_actions, right_home)
-        max_step = left.cfg.arm_speed_rad_s * env.unwrapped.step_dt
-        assert (left.processed_actions[:, :7] - left_home[:, :7]).abs().max() <= max_step + 1e-6
+        delta = (left.processed_actions - left_home).abs()
+        dt = env.unwrapped.step_dt
+        assert delta[:, :7].max() <= left.cfg.arm_speed_rad_s * dt + 1e-6
+        assert delta[:, 7:].max() <= left.cfg.finger_speed_rad_s * dt + 1e-6
         target = left.processed_actions.clone()
 
         # A headset recenter, followed by valid tracking in another pose, holds and rebases.

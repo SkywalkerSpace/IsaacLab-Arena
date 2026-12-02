@@ -69,7 +69,7 @@ class SharpaIiwa14XrAction(ActionTerm):
                 ik_method="dls",
                 ik_params={"lambda_val": 0.04},
                 # Favor reaching the palm position when the requested wrist rotation conflicts with it.
-                orientation_weight=0.25,
+                orientation_weight=0.5,
                 joint_limit_avoidance_gain=0.02,
             ),
             self.num_envs,
@@ -215,7 +215,7 @@ class SharpaIiwa14XrAction(ActionTerm):
         # Permit calibrated zero, including joints whose hard lower limit is exactly zero.
         self.command_actions[moving, FINGER_BENDS] = desired.clamp(limits[..., 0], limits[..., 1])[moving]
         self.command_actions[moving, FINGERS_VALID] += MOVE_FINGERS
-        self._slew_target(target, desired, limits, moving, 3.0)
+        self._slew_target(target, desired, limits, moving, self.cfg.finger_speed_rad_s)
         self._fingers_tracked[:] = valid
 
     def _slew_target(self, target, desired, limits, moving, speed_rad_s: float, *, coordinated: bool = False) -> None:
@@ -244,11 +244,13 @@ class SharpaIiwa14XrActionCfg(ActionTermCfg):
     """Lower XYZ palm goal bounds in the environment frame, in meters."""
     workspace_max: tuple[float, float, float] = MISSING
     """Upper XYZ palm goal bounds in the environment frame, in meters."""
-    arm_speed_rad_s: float = 3.6
+    arm_speed_rad_s: float = 8.0
     """Maximum commanded angular rate per arm joint, in radians per second."""
-    max_position_error_m: float = 0.075
+    finger_speed_rad_s: float = 10.0
+    """Maximum commanded angular rate per finger joint, in radians per second."""
+    max_position_error_m: float = 0.11
     """Maximum palm position correction passed to IK per control step, in meters."""
-    max_rotation_error_rad: float = 0.36
+    max_rotation_error_rad: float = 0.60
     """Maximum palm orientation correction passed to IK per control step, in radians."""
     translation_scale: float = 1.0
     """Robot palm displacement per meter of tracked wrist displacement."""
