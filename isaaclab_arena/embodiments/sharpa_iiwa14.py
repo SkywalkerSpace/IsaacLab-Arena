@@ -123,14 +123,14 @@ def _make_arm(side: str) -> ArticulationCfg:
                 joint_names_expr=list(_ARM_JOINTS),
                 stiffness=800.0,
                 damping=55.0,
-                effort_limit_sim=10.0,
+                effort_limit_sim=20.0,
                 velocity_limit_sim=10.0,
             ),
             "hand": ImplicitActuatorCfg(
                 joint_names_expr=_hand_joints(side),
                 stiffness=14.0,
                 damping=0.45,
-                effort_limit_sim=5.0,
+                effort_limit_sim=10.0,
                 velocity_limit_sim=12.0,
             ),
         },
@@ -211,8 +211,8 @@ class SharpaIiwa14(EmbodimentBase):
         if enable_openxr:
             from isaaclab_teleop import XrCfg
 
-            # Static world anchor behind the shared stand, facing along the table's +Y axis.
-            self.xr = XrCfg(anchor_pos=(0.0, -0.75, 0.0))
+            # Place the XR user's initial position at the shared stand, facing the table along +Y.
+            self.xr = XrCfg(anchor_pos=(0.0, _STAND_Y, 0.0))
 
     def _configure_pose_control(self) -> None:
         from isaaclab_arena.embodiments.sharpa_iiwa14_mimic import SharpaIiwa14MimicEnv

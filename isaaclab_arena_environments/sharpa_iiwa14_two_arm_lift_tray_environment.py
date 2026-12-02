@@ -19,7 +19,15 @@ if TYPE_CHECKING:
 
 
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "usd"
-
+TABLE_SURFACE_HEIGHT = 1.0
+ENABLE_FRONT_CAM = True  # Set to False to omit the front camera while keeping the other cameras.
+SPAWN_CLEARANCE = 0.000
+OBJ0_POSITION_XY = (-0.15, 0.55)
+OBJ1_POSITION_XY = (0.15, 0.55)
+POT_POSITION_XY = (0.0, 0.30)
+OBJ0_SCALE = (0.7, 0.7, 0.7)
+OBJ1_SCALE = (0.7, 0.7, 0.7)
+POT_SCALE = (1.2, 1.2, 1.0)
 
 @dataclass
 class SharpaIiwa14TwoArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
@@ -133,14 +141,6 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
 
         # Share only the existing tray layout and robot-independent task terms, not GR1 robot configs.
         from isaaclab_arena_environments.gr1_two_arm_lift_tray_environment import (
-            OBJ0_POSITION_XY,
-            OBJ0_SCALE,
-            OBJ1_POSITION_XY,
-            OBJ1_SCALE,
-            POT_POSITION_XY,
-            POT_SCALE,
-            SPAWN_CLEARANCE,
-            TABLE_SURFACE_HEIGHT,
             _object_lifted,
             _objects_in_pot,
             _reset_tray_objects,
