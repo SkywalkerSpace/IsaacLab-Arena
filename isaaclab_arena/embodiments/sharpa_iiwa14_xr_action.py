@@ -244,9 +244,9 @@ class SharpaIiwa14XrActionCfg(ActionTermCfg):
     """Lower XYZ palm goal bounds in the environment frame, in meters."""
     workspace_max: tuple[float, float, float] = MISSING
     """Upper XYZ palm goal bounds in the environment frame, in meters."""
-    arm_speed_rad_s: float = 8.0
+    arm_speed_rad_s: float = 16.0
     """Maximum commanded angular rate per arm joint, in radians per second."""
-    finger_speed_rad_s: float = 10.0
+    finger_speed_rad_s: float = 16.0
     """Maximum commanded angular rate per finger joint, in radians per second."""
     max_position_error_m: float = 0.11
     """Maximum palm position correction passed to IK per control step, in meters."""
