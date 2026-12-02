@@ -174,9 +174,9 @@ class SharpaIiwa14XrAction(ActionTerm):
         self.command_actions[moving, :3] = p_goal_e[moving]
         self.command_actions[moving, 3:7] = standardize_quat(q_goal[moving])
         self.command_actions[moving, FINGERS_VALID] += MOVE_ARM
-        p_goal = p_W_P + _limit_norm(p_goal_e + origin_w - p_W_P, 0.055)
+        p_goal = p_W_P + _limit_norm(p_goal_e + origin_w - p_W_P, self.cfg.max_position_error_m)
         rotation_error = axis_angle_from_quat(quat_mul(q_goal, quat_conjugate(q_W_P)))
-        rotation_error = _limit_norm(rotation_error, 0.24)
+        rotation_error = _limit_norm(rotation_error, self.cfg.max_rotation_error_rad)
         q_goal = quat_mul(quat_from_angle_axis(rotation_error.norm(dim=-1), rotation_error), q_W_P)
         # Invalid rows still go through the batched solver; send the current pose for those rows.
         p_goal = torch.where(moving[:, None], p_goal, p_W_P)
@@ -244,7 +244,11 @@ class SharpaIiwa14XrActionCfg(ActionTermCfg):
     """Lower XYZ palm goal bounds in the environment frame, in meters."""
     workspace_max: tuple[float, float, float] = MISSING
     """Upper XYZ palm goal bounds in the environment frame, in meters."""
-    arm_speed_rad_s: float = 2.4
+    arm_speed_rad_s: float = 3.6
     """Maximum commanded angular rate per arm joint, in radians per second."""
+    max_position_error_m: float = 0.075
+    """Maximum palm position correction passed to IK per control step, in meters."""
+    max_rotation_error_rad: float = 0.36
+    """Maximum palm orientation correction passed to IK per control step, in radians."""
     translation_scale: float = 1.0
     """Robot palm displacement per meter of tracked wrist displacement."""

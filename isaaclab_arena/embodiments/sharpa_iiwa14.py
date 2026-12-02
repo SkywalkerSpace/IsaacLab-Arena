@@ -33,13 +33,13 @@ _STAND_Y = -0.11
 _MOUNT_X = {"left": -0.29, "right": 0.29}
 _ARM_JOINTS = tuple(f"iiwa14_joint_{i}" for i in range(1, 8))
 _BASE_YAW_DEG = {"left": -90.0, "right": 90.0}
-# The left base is turned 180 degrees relative to the right. Reverse the left
-# pitch joints and add 180 degrees of wrist roll for the same palms-up pose.
-# The upper arm rises over the base and the forearm slopes down 43 degrees,
-# putting the elbow at the peak of an inverted V and the palm 20 cm above the tabletop.
+# Approximate the reference's high elbow close to the base, with the forearm
+# sloping down toward the table and the palm level. Left/right are from behind
+# the stand facing +Y. The opposite base yaws require opposite pitch signs and
+# a 180-degree difference in wrist roll to keep both palms facing up.
 _ARM_HOME_DEG = {
-    "left": (0.0, -30.0, 0.0, 103.0, 0.0, 43.0, 75.0),
-    "right": (0.0, 30.0, 0.0, -103.0, 0.0, -43.0, -105.0),
+    "left": (0.0, -22.0, 0.0, 106.0, 0.0, 38.0, 75.0),
+    "right": (0.0, 22.0, 0.0, -106.0, 0.0, -38.0, -105.0),
 }
 _HAND_SUFFIXES = (
     "1_thumb_CMC_FE",
