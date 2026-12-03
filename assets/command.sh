@@ -1,20 +1,20 @@
 
-export TSAK_NAME=gr1_two_arm_box_cleanup
+export TASK_NAME=gr1_two_arm_box_cleanup
 export LANGUAGE_INSTRUCTION="move the box lid onto the box"
 
-export TSAK_NAME=gr1_two_arm_drawer_cleanup
+export TASK_NAME=gr1_two_arm_drawer_cleanup
 export LANGUAGE_INSTRUCTION="pick the cup and open the drawer, then put the cup in the drawer and close the drawer"
 
-export TSAK_NAME=gr1_two_arm_lift_tray
+export TASK_NAME=gr1_two_arm_lift_tray
 export LANGUAGE_INSTRUCTION="put the two objects in the tray and then lift the tray"
 
-export TSAK_NAME=gr1_two_arm_can_sort_random
+export TASK_NAME=gr1_two_arm_can_sort_random
 export LANGUAGE_INSTRUCTION="pick the can and put it in the box of the same color"
 
-export TSAK_NAME=gr1_two_arm_coffee
+export TASK_NAME=gr1_two_arm_coffee
 export LANGUAGE_INSTRUCTION="insert the coffee pod into the coffee machine and close the lid"
 
-export TSAK_NAME=gr1_two_arm_pouring
+export TASK_NAME=gr1_two_arm_pouring
 export LANGUAGE_INSTRUCTION="pick up the cup, pour the ball into the bowl, then pick up the bowl and place it on the tray"
 
 
@@ -30,11 +30,11 @@ python submodules/IsaacLab/scripts/tools/record_demos.py \
   --viz kit \
   --xr \
   --cloudxr_env cloudxrjs \
-  --dataset_file datasets/${TSAK_NAME}_recorded_${NUM_RECORDED_DEMOS}.hdf5 \
+  --dataset_file datasets/${TASK_NAME}_recorded_${NUM_RECORDED_DEMOS}.hdf5 \
   --num_demos ${NUM_RECORDED_DEMOS} \
   --num_success_steps 10 \
   --external_callback isaaclab_arena.environments.isaaclab_interop.environment_registration_callback \
-  --task ${TSAK_NAME} \
+  --task ${TASK_NAME} \
   --embodiment gr1_pink \
   --arena_teleop_device openxr
   # --no-randomize_object_poses
@@ -44,9 +44,9 @@ python submodules/IsaacLab/scripts/tools/record_demos.py \
 python assets/replay_record_demos.py \
   --device cpu \
   --enable_cameras \
-  --dataset_file datasets/${TSAK_NAME}_recorded_${NUM_RECORDED_DEMOS}.hdf5 \
+  --dataset_file datasets/${TASK_NAME}_recorded_${NUM_RECORDED_DEMOS}.hdf5 \
   --external_callback isaaclab_arena.environments.isaaclab_interop.environment_registration_callback \
-  --task ${TSAK_NAME} \
+  --task ${TASK_NAME} \
   --embodiment gr1_pink \
   --validate_success_rate
   # --viz kit 
@@ -57,28 +57,28 @@ python assets/replay_record_demos.py \
 # Use only four-view LeRobot datasets and matching four-view checkpoints with these configs.
 python isaaclab_arena_gr00t/lerobot/convert_hdf5_to_lerobot.py \
   --yaml_file isaaclab_arena_gr00t/lerobot/config/gr1_two_arm_config.yaml \
-  --hdf5_name ${TSAK_NAME}_recorded_${NUM_RECORDED_DEMOS}_replay.hdf5 \
+  --hdf5_name ${TASK_NAME}_recorded_${NUM_RECORDED_DEMOS}_replay.hdf5 \
   --language_instruction "${LANGUAGE_INSTRUCTION}"
   # --skip_failed_episodes
 
 
 python3 assets/filter_episodes_by_videos.py \
-  datasets/${TSAK_NAME}_recorded_${NUM_RECORDED_DEMOS}_replay/lerobot/
+  datasets/${TASK_NAME}_recorded_${NUM_RECORDED_DEMOS}_replay/lerobot/
 
 
 python assets/clean_lerobot_dataset.py \
-  --dataset datasets/${TSAK_NAME}_recorded_${NUM_RECORDED_DEMOS}_replay/lerobot \
+  --dataset datasets/${TASK_NAME}_recorded_${NUM_RECORDED_DEMOS}_replay/lerobot \
   --apply \
   --original-count ${NUM_RECORDED_DEMOS}
 
 
 python submodules/IsaacLab/scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
   --device cpu \
-  --input_file datasets/${TSAK_NAME}_recorded_${NUM_RECORDED_DEMOS}.hdf5 \
-  --output_file datasets/${TSAK_NAME}_annotated_${NUM_RECORDED_DEMOS}.hdf5 \
+  --input_file datasets/${TASK_NAME}_recorded_${NUM_RECORDED_DEMOS}.hdf5 \
+  --output_file datasets/${TASK_NAME}_annotated_${NUM_RECORDED_DEMOS}.hdf5 \
   --mimic \
   --external_callback isaaclab_arena.environments.isaaclab_interop.environment_registration_callback \
-  --task ${TSAK_NAME} \
+  --task ${TASK_NAME} \
   --embodiment gr1_pink \
   --auto
   # --viz kit
@@ -88,25 +88,25 @@ python submodules/IsaacLab/scripts/imitation_learning/isaaclab_mimic/generate_da
   --device cpu \
   --generation_num_trials ${NUM_GENERATED_DEMOS} \
   --num_envs 20 \
-  --input_file datasets/${TSAK_NAME}_annotated_${NUM_RECORDED_DEMOS}.hdf5 \
-  --output_file datasets/${TSAK_NAME}_generated_${NUM_GENERATED_DEMOS}.hdf5 \
+  --input_file datasets/${TASK_NAME}_annotated_${NUM_RECORDED_DEMOS}.hdf5 \
+  --output_file datasets/${TASK_NAME}_generated_${NUM_GENERATED_DEMOS}.hdf5 \
   --enable_cameras \
   --mimic \
   --external_callback isaaclab_arena.environments.isaaclab_interop.environment_registration_callback \
-  --task ${TSAK_NAME} \
+  --task ${TASK_NAME} \
   --embodiment gr1_pink
   # --viz kit
 
 
 python isaaclab_arena_gr00t/lerobot/convert_hdf5_to_lerobot.py \
   --yaml_file isaaclab_arena_gr00t/lerobot/config/gr1_two_arm_config.yaml \
-  --hdf5_name ${TSAK_NAME}_generated_${NUM_GENERATED_DEMOS}.hdf5 \
+  --hdf5_name ${TASK_NAME}_generated_${NUM_GENERATED_DEMOS}.hdf5 \
   --language_instruction "${LANGUAGE_INSTRUCTION}"
 
 
 python assets/merge_lerobot_datasets.py \
-  --datasets datasets/${TSAK_NAME}_recorded_${NUM_RECORDED_DEMOS}_replay/lerobot datasets/${TSAK_NAME}_generated_${NUM_GENERATED_DEMOS}/lerobot \
-  --output datasets/${TSAK_NAME}_merged/lerobot \
+  --datasets datasets/${TASK_NAME}_recorded_${NUM_RECORDED_DEMOS}_replay/lerobot datasets/${TASK_NAME}_generated_${NUM_GENERATED_DEMOS}/lerobot \
+  --output datasets/${TASK_NAME}_merged/lerobot \
   --apply
 
 
@@ -116,8 +116,8 @@ python assets/merge_lerobot_datasets.py \
 cd submodules/Isaac-GR00T
 
 CUDA_VISIBLE_DEVICES=3 uv run python gr00t/experiment/launch_finetune.py \
-  --dataset-path ../../datasets/${TSAK_NAME}_recorded_${NUM_RECORDED_DEMOS}_replay/lerobot \
-  --output-dir ../../models/${TSAK_NAME}_${NUM_RECORDED_DEMOS}/ \
+  --dataset-path ../../datasets/${TASK_NAME}_recorded_${NUM_RECORDED_DEMOS}_replay/lerobot \
+  --output-dir ../../models/${TASK_NAME}_${NUM_RECORDED_DEMOS}/ \
   --modality-config-path ../../isaaclab_arena_gr00t/embodiments/gr1/gr1_two_arm_relative_data_config.py \
   --global-batch-size 16 \
   --gradient-accumulation-steps 8 \
@@ -136,8 +136,8 @@ CUDA_VISIBLE_DEVICES=3 uv run python gr00t/experiment/launch_finetune.py \
 
 
 CUDA_VISIBLE_DEVICES=3 uv run python gr00t/experiment/launch_finetune.py \
-  --dataset-path ../../datasets/${TSAK_NAME}_generated_${NUM_GENERATED_DEMOS}/lerobot \
-  --output-dir ../../models/${TSAK_NAME}_${NUM_GENERATED_DEMOS}/ \
+  --dataset-path ../../datasets/${TASK_NAME}_generated_${NUM_GENERATED_DEMOS}/lerobot \
+  --output-dir ../../models/${TASK_NAME}_${NUM_GENERATED_DEMOS}/ \
   --modality-config-path ../../isaaclab_arena_gr00t/embodiments/gr1/gr1_two_arm_relative_data_config.py \
   --global-batch-size 16 \
   --gradient-accumulation-steps 8 \
@@ -224,14 +224,14 @@ CUDA_VISIBLE_DEVICES=3 python isaaclab_arena/evaluation/policy_runner.py \
   --record_camera_video \
   --record_actions \
   --no-finger_action_smoothing \
-  "${TSAK_NAME}" \
+  "${TASK_NAME}" \
   --embodiment gr1_joint \
   --randomization_seed 7
   # --no-randomize_object_poses
 
 
 CUDA_VISIBLE_DEVICES=3 python assets/policy_runner_hdf5.py \
-  --dataset_file datasets/${TSAK_NAME}_recorded_${NUM_RECORDED_DEMOS}.hdf5 \
+  --dataset_file datasets/${TASK_NAME}_recorded_${NUM_RECORDED_DEMOS}.hdf5 \
   --policy_type isaaclab_arena_gr00t.policy.gr00t_remote_closedloop_policy.Gr00tRemoteClosedloopPolicy \
   --language_instruction "${LANGUAGE_INSTRUCTION}" \
   --policy_config_yaml_path isaaclab_arena_gr00t/policy/config/gr1_two_arm_relative_config.yaml \
@@ -242,15 +242,15 @@ CUDA_VISIBLE_DEVICES=3 python assets/policy_runner_hdf5.py \
   --enable_cameras \
   --record_viewport_video \
   --record_camera_video \
-  ${TSAK_NAME} \
+  ${TASK_NAME} \
   --embodiment gr1_joint
 
 
 cd submodules/Isaac-GR00T
 
 CUDA_VISIBLE_DEVICES=3 python gr00t/eval/open_loop_eval.py \
-  --dataset-path ../../datasets/${TSAK_NAME}_generated_${NUM_GENERATED_DEMOS}/lerobot \
-  --model-path ../../models/${TSAK_NAME}/checkpoint-50000 \
+  --dataset-path ../../datasets/${TASK_NAME}_generated_${NUM_GENERATED_DEMOS}/lerobot \
+  --model-path ../../models/${TASK_NAME}/checkpoint-50000 \
   --embodiment-tag GR1 \
   --traj-ids 0 1 2 3 4 \
   --steps 300 \
