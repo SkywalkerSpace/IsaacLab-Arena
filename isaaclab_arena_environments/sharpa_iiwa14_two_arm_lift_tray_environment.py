@@ -324,10 +324,10 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
                 data_types=["rgb"],
                 spawn=sim_utils.PinholeCameraCfg(focal_length=18.15, clipping_range=(0.05, 5.0)),
                 offset=CameraCfg.OffsetCfg(
-                    # Sharpa has no head link. Use a fixed view from between the two arm mounts,
-                    # looking along +Y and down 35 degrees toward the table (XYZW).
-                    pos=(0.0, -0.25, 1.65),
-                    rot=(-0.21263111, 0.21263111, 0.67437972, 0.67437972),
+                    # Match the GR1 lift-tray POV's roughly 67-degree downward pitch.
+                    # Move the fixed Sharpa view forward so its +Y sightline hits the work area.
+                    pos=(0.0, 0.12, 1.65),
+                    rot=(-0.39027839, 0.39027839, 0.58964632, 0.58964632),  # XYZW
                     convention="world",
                 ),
             )
