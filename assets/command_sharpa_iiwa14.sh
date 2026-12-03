@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+export TSAK_NAME=sharpa_iiwa14_two_arm_lift_tray
+export LANGUAGE_INSTRUCTION="put the two objects in the tray and then lift the tray"
+
+
 # Sharpa IIWA14 lift-tray workflow. Run each stage separately in the appropriate Linux runtime.
 # Defaults are deliberately small. Set dataset counts, DATA_SOURCE and MODEL_DIR consistently between shells.
 set -euo pipefail
@@ -38,21 +43,23 @@ EPISODE_LENGTH_S=${EPISODE_LENGTH_S:-30}
 RECORDED="datasets/${TASK}_recorded_${RECORDED_COUNT}.hdf5"
 ANNOTATED="datasets/${TASK}_annotated_${RECORDED_COUNT}.hdf5"
 GENERATED="datasets/${TASK}_generated_${RECORDED_COUNT}_${GENERATED_COUNT}.hdf5"
-RECORDED_REPLAY="${RECORDED%.hdf5}_replay.hdf5"
-GENERATED_REPLAY="${GENERATED%.hdf5}_replay.hdf5"
+# Keep the old pose-only replay outputs and checkpoints intact.
+RECORDED_REPLAY="${RECORDED%.hdf5}_joint_v1_replay.hdf5"
+GENERATED_REPLAY="${GENERATED%.hdf5}_joint_v1_replay.hdf5"
 case "$DATA_SOURCE" in
   recorded) INPUT_REPLAY=$RECORDED_REPLAY ;;
   generated) INPUT_REPLAY=$GENERATED_REPLAY ;;
   *) fail 'DATA_SOURCE must be recorded or generated.' ;;
 esac
-DATASET="$ROOT/${INPUT_REPLAY%.hdf5}/lerobot"
-MODEL_DIR=${MODEL_DIR:-"$ROOT/models/${TASK}_${DATA_SOURCE}_pose_v1_${RECORDED_COUNT}_${GENERATED_COUNT}"}
+DATASET="$ROOT/${INPUT_REPLAY%.hdf5}/lerobot_joint_v1"
+MODEL_DIR=${MODEL_DIR:-"$ROOT/models/${TASK}_${DATA_SOURCE}_joint_v1_${RECORDED_COUNT}_${GENERATED_COUNT}"}
 BASE_MODEL=${BASE_MODEL:-nvidia/GR00T-N1.6-3B}
 CHECKPOINT=${CHECKPOINT:-"$MODEL_DIR/checkpoint-${MAX_STEPS:-100}"}
 MODALITY="$ROOT/isaaclab_arena_gr00t/embodiments/sharpa_iiwa14/sharpa_iiwa14_data_config.py"
 CONVERTER=isaaclab_arena_gr00t/lerobot/convert_hdf5_to_lerobot.py
 DATASET_CFG=isaaclab_arena_gr00t/lerobot/config/sharpa_iiwa14_config.yaml
-ENV_ARGS=(--embodiment sharpa_iiwa14 --control_mode pose --episode_length_s "$EPISODE_LENGTH_S")
+ENV_ARGS=(--embodiment sharpa_iiwa14 --episode_length_s "$EPISODE_LENGTH_S")
+POSE_ENV_ARGS=("${ENV_ARGS[@]}" --control_mode pose)
 REGISTER=(--external_callback isaaclab_arena.environments.isaaclab_interop.environment_registration_callback --task "$TASK")
 
 replay() {
@@ -60,7 +67,7 @@ replay() {
   require_new "$2"
   run_arena assets/replay_record_demos.py --device cpu --viz none --enable_cameras --camera_names front_cam \
     --dataset_file "$1" --output_file "$2" --validate_success_rate \
-    "${REGISTER[@]}" "${ENV_ARGS[@]}" --randomization_seed "$SEED"
+    "${REGISTER[@]}" "${POSE_ENV_ARGS[@]}" --randomization_seed "$SEED"
 }
 
 case "${1:-help}" in
@@ -69,7 +76,7 @@ case "${1:-help}" in
     run_arena "$LAB_ROOT/scripts/tools/record_demos.py" --device cpu --viz kit --xr \
       --cloudxr_env "${CLOUDXR_ENV:-cloudxrjs}" --arena_teleop_device openxr \
       --dataset_file "$RECORDED" --num_demos "$RECORDED_COUNT" --num_success_steps 10 \
-      "${REGISTER[@]}" "${ENV_ARGS[@]}" --randomization_seed "$SEED"
+      "${REGISTER[@]}" "${POSE_ENV_ARGS[@]}" --randomization_seed "$SEED"
     ;;
   replay-recorded) replay "$RECORDED" "$RECORDED_REPLAY" ;;
   annotate)
@@ -77,7 +84,7 @@ case "${1:-help}" in
     require_new "$ANNOTATED"
     run_arena "$LAB_ROOT/scripts/imitation_learning/isaaclab_mimic/annotate_demos.py" \
       --device cpu --viz none --mimic --auto --input_file "$RECORDED" --output_file "$ANNOTATED" \
-      "${REGISTER[@]}" "${ENV_ARGS[@]}" --randomization_seed "$SEED"
+      "${REGISTER[@]}" "${POSE_ENV_ARGS[@]}" --randomization_seed "$SEED"
     ;;
   generate)
     require_file "$ANNOTATED"
@@ -86,7 +93,7 @@ case "${1:-help}" in
     run_arena "$LAB_ROOT/scripts/imitation_learning/isaaclab_mimic/generate_dataset.py" \
       --device cpu --viz none --mimic --num_envs "${MIMIC_NUM_ENVS:-1}" --generation_num_trials "$GENERATED_COUNT" \
       --input_file "$ANNOTATED" --output_file "$GENERATED" \
-      "${REGISTER[@]}" "${ENV_ARGS[@]}" --randomization_seed "$SEED"
+      "${REGISTER[@]}" "${POSE_ENV_ARGS[@]}" --randomization_seed "$SEED"
     ;;
   replay-generated) replay "$GENERATED" "$GENERATED_REPLAY" ;;
   convert)
@@ -126,7 +133,7 @@ case "${1:-help}" in
       --remote_host 127.0.0.1 --remote_port "$PORT" --action_chunk_length "${ACTION_CHUNK_LENGTH:-8}" \
       --language_instruction "$INSTRUCTION" --num_envs 1 --num_episodes "${EVAL_EPISODES:-3}" \
       --record_camera_video --record_actions --no-action_smoothing \
-      "$TASK" "${ENV_ARGS[@]}" --randomization_seed "$EVAL_SEED"
+      "$TASK" "${ENV_ARGS[@]}" --control_mode joint --randomization_seed "$EVAL_SEED"
     ;;
   help|-h|--help) usage ;;
   *) usage; fail "Unknown stage: $1" ;;
