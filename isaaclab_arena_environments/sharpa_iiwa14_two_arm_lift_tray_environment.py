@@ -25,9 +25,9 @@ SPAWN_CLEARANCE = 0.000
 OBJ0_POSITION_XY = (-0.15, 0.55)
 OBJ1_POSITION_XY = (0.15, 0.55)
 POT_POSITION_XY = (0.0, 0.30)
-OBJ0_SCALE = (0.7, 0.7, 0.7)
-OBJ1_SCALE = (0.7, 0.7, 0.7)
-POT_SCALE = (1.2, 1.2, 1.0)
+OBJ0_SCALE = (1.0, 1.0, 1.0)
+OBJ1_SCALE = (1.0, 1.0, 1.0)
+POT_SCALE = (1.5, 1.5, 1.0)
 
 @dataclass
 class SharpaIiwa14TwoArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
