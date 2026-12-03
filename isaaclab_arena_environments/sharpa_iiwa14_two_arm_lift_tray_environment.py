@@ -179,6 +179,7 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
                     usd_path=path,
                     scale=scale,
                     rigid_props=sim_utils.RigidBodyPropertiesCfg(),
+                    mass_props=sim_utils.MassPropertiesCfg(mass=0.2) if name != "pot" else None,
                     physics_material=(
                         sim_utils.RigidBodyMaterialCfg(static_friction=1.5, dynamic_friction=1.5)
                         if name != "pot"

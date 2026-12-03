@@ -41,7 +41,7 @@ python submodules/IsaacLab/scripts/tools/record_demos.py \
   # --enable_cameras
 
 
-python submodules/IsaacLab/scripts/tools/replay_record_demos.py \
+python assets/replay_record_demos.py \
   --device cpu \
   --enable_cameras \
   --dataset_file datasets/${TSAK_NAME}_recorded_${NUM_RECORDED_DEMOS}.hdf5 \

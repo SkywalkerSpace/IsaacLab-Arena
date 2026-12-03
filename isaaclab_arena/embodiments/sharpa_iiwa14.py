@@ -31,7 +31,7 @@ _USD_NAMES = {
     "right": "iiwa14_right_sharpa_mirror_restricted.usd",
 }
 STAND_HEIGHT = 1.00
-_ARM_SCALE = 0.80
+_ARM_SCALE = 1.0
 # Set the mounts back from the table so J4 can retract farther before reaching its limit.
 _STAND_Y = -0.17
 _MOUNT_X = {"left": -0.25, "right": 0.25}
@@ -130,7 +130,7 @@ def _make_arm(side: str) -> ArticulationCfg:
                 effort_limit_sim={
                     "iiwa14_joint_[1-3]": 60.0,
                     "iiwa14_joint_4": 45.0,
-                    "iiwa14_joint_[5-7]": 20.0,
+                    "iiwa14_joint_[5-7]": 35.0,
                 },
                 velocity_limit_sim=10.0,
             ),
@@ -138,7 +138,7 @@ def _make_arm(side: str) -> ArticulationCfg:
                 joint_names_expr=_hand_joints(side),
                 stiffness=14.0,
                 damping=0.45,
-                effort_limit_sim=10.0,
+                effort_limit_sim=20.0,
                 velocity_limit_sim=12.0,
             ),
         },

@@ -14,6 +14,9 @@ all RGB/RGBA cameras present in the task's scene, including the GR1 ``front_cam`
 (saved as ``camera_obs/front_cam_rgb``). Use ``--camera_names`` to record only a selected subset.
 Episodes are replayed sequentially in one environment; the input dataset is never modified and an
 existing output file is never overwritten. No LeRobot conversion or MP4 encoding is performed.
+For Sharpa IIWA14 lift-tray demos recorded with OpenXR, register the Arena task with
+``--task sharpa_iiwa14_two_arm_lift_tray --control_mode pose`` and the Arena external callback.
+The task's default joint controller cannot replay these pose commands.
 
 Output layout (T is the number of source actions)::
 
@@ -394,12 +397,23 @@ def main():  # noqa: C901
                     name = episode_names[index]
                     try:
                         episode = source.load_episode(name, env.device)
-                        if episode.get_initial_state() is None or episode.get_action(0) is None:
+                        initial_state = episode.get_initial_state()
+                        first_action = episode.get_action(0)
+                        if initial_state is None or first_action is None:
                             raise ValueError(f"Episode {name} must contain initial_state and at least one action.")
+                        expected_shape = (env.action_manager.total_action_dim,)
+                        if tuple(first_action.shape) != expected_shape:
+                            hint = "Rebuild the replay environment with the same controller used to record the demo."
+                            if task.split(":")[-1] == "sharpa_iiwa14_two_arm_lift_tray":
+                                hint += " For Sharpa OpenXR/Mimic demos, pass --control_mode pose."
+                            raise ValueError(
+                                f"Action shape mismatch: dataset has {tuple(first_action.shape)}, task {task!r} "
+                                f"expects {expected_shape} with action terms {metadata['action_terms']}. {hint}"
+                            )
                         if args_cli.reset_sim_buffer_each_episode:
                             env.sim.reset()
                         seed = int(episode.seed) if episode.seed is not None else None
-                        env.reset_to(episode.get_initial_state(), env_ids=None, seed=seed, is_relative=True)
+                        env.reset_to(initial_state, env_ids=None, seed=seed, is_relative=True)
                         writer.begin_episode(name, _snapshot(env.scene.get_state(is_relative=True), 0), seed)
                         print(f"Recording episode #{index}: {name}")
                         if not _record_episode(env, episode, writer, cameras, is_running):
