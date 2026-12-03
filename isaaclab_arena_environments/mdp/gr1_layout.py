@@ -22,7 +22,7 @@ def get_layout_rng(env: ManagerBasedRLEnv, randomization_seed: int | None) -> to
     if not hasattr(env, "_gr1_layout_rng"):
         seed = secrets.randbits(63) if randomization_seed is None else randomization_seed
         env._gr1_layout_rng = torch.Generator(device=env.device).manual_seed(seed)
-        print(f"[INFO] GR1 layout randomization seed: {seed}")
+        print(f"[INFO] layout randomization seed: {seed}")
     return env._gr1_layout_rng
 
 
