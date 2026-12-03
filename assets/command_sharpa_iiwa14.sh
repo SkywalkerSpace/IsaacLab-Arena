@@ -130,7 +130,7 @@ case "${1:-help}" in
   evaluate)
     run_arena isaaclab_arena/evaluation/policy_runner.py --device cpu --viz none --enable_cameras \
       --policy_type isaaclab_arena_gr00t.policy.sharpa_gr00t_policy.SharpaGr00tPolicy \
-      --remote_host 127.0.0.1 --remote_port "$PORT" --action_chunk_length "${ACTION_CHUNK_LENGTH:-8}" \
+      --remote_host 127.0.0.1 --remote_port "$PORT" --action_chunk_length "${ACTION_CHUNK_LENGTH:-16}" \
       --language_instruction "$INSTRUCTION" --num_envs 1 --num_episodes "${EVAL_EPISODES:-3}" \
       --record_camera_video --record_actions --no-action_smoothing \
       "$TASK" "${ENV_ARGS[@]}" --control_mode joint --randomization_seed "$EVAL_SEED"

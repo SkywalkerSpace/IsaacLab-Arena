@@ -24,7 +24,7 @@ class SharpaGr00tPolicyCfg(PolicyCfg):
     remote_host: str = "127.0.0.1"
     remote_port: int = 5555
     remote_timeout_ms: int = 30000
-    action_chunk_length: int = 8
+    action_chunk_length: int = 16
     language_instruction: str | None = None
 
 

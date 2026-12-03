@@ -353,7 +353,7 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
                             subtask_term_offset_range=(0, 0),
                             selection_strategy="nearest_neighbor_object",
                             selection_strategy_kwargs={"nn_k": 3},
-                            action_noise=0.0,
+                            action_noise=0.003,
                             num_interpolation_steps=steps,
                             num_fixed_steps=0,
                             apply_noise_during_interpolation=False,
