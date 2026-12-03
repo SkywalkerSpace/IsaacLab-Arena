@@ -10,7 +10,9 @@ from pathlib import Path
 
 import isaaclab.envs.mdp as mdp
 import isaaclab.sim as sim_utils
+import torch
 from isaaclab.actuators import ImplicitActuatorCfg
+from isaaclab.envs.mdp.actions import JointPositionAction
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.managers import ObservationGroupCfg, ObservationTermCfg, SceneEntityCfg
 from isaaclab.sim.utils import clone
@@ -21,6 +23,7 @@ from isaaclab_arena.assets.register import register_asset
 from isaaclab_arena.embodiments.common.arm_mode import ArmMode
 from isaaclab_arena.embodiments.embodiment_base import EmbodimentBase
 from isaaclab_arena.utils.physics_backend import PhysicsBackend
+from isaaclab_arena.utils.sharpa_iiwa14_schema import ARM_JOINT_NAMES, TRACKED_FINGER_JOINT_SUFFIXES
 
 _ASSET_DIR = Path(__file__).resolve().parents[2] / "assets" / "usd"
 _USD_NAMES = {
@@ -32,7 +35,7 @@ _ARM_SCALE = 0.80
 # Set the mounts back from the table so J4 can retract farther before reaching its limit.
 _STAND_Y = -0.17
 _MOUNT_X = {"left": -0.25, "right": 0.25}
-_ARM_JOINTS = tuple(f"iiwa14_joint_{i}" for i in range(1, 8))
+_ARM_JOINTS = ARM_JOINT_NAMES
 _BASE_YAW_DEG = {"left": 115.0, "right": -115.0}
 # Keep the palms at (±0.25, 0.41, 1.20) m, facing each other with thumbs up.
 # The elbows stay outboard, with 26 degrees of J4 travel toward full flexion from home.
@@ -142,24 +145,54 @@ def _make_arm(side: str) -> ArticulationCfg:
     )
 
 
-def _joint_action(side: str) -> mdp.JointPositionActionCfg:
-    # Zero commands hold the home pose, including in environment_runner.py.
-    return mdp.JointPositionActionCfg(
+class SharpaJointPositionAction(JointPositionAction):
+    """Apply the recorded joint targets with the same arm gravity feedforward as pose control."""
+
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        self._arm_ids, _ = self._asset.find_joints(list(_ARM_JOINTS), preserve_order=True)
+        self._arm_columns = torch.tensor(self._arm_ids, dtype=torch.long, device=self.device)
+        self._gravity = self.processed_actions.new_zeros((self.num_envs, len(self._arm_ids)))
+        arm_limits = self._asset.data.soft_joint_pos_limits.torch[:, self._arm_ids]
+        finger_ids = self._joint_ids[len(self._arm_ids) :]
+        finger_limits = self._asset.data.joint_pos_limits.torch[:, finger_ids]
+        self._target_limits = torch.cat((arm_limits, finger_limits), dim=1)
+
+    def process_actions(self, actions: torch.Tensor) -> None:
+        super().process_actions(actions)
+        self.processed_actions.clamp_(self._target_limits[..., 0], self._target_limits[..., 1])
+        gravity = self._asset.data.gravity_compensation_forces.torch
+        torch.index_select(gravity, -1, self._arm_columns, out=self._gravity)
+        self._gravity.nan_to_num_(nan=0.0, posinf=0.0, neginf=0.0)
+
+    def apply_actions(self) -> None:
+        super().apply_actions()
+        self._asset.set_joint_effort_target_index(target=self._gravity, joint_ids=self._arm_ids)
+
+
+@configclass
+class SharpaJointPositionActionCfg(mdp.JointPositionActionCfg):
+    class_type: type = SharpaJointPositionAction
+
+
+def _tracked_finger_joints(side: str) -> list[str]:
+    return [f"{side}_{suffix}" for suffix in TRACKED_FINGER_JOINT_SUFFIXES]
+
+
+def _joint_action(side: str) -> SharpaJointPositionActionCfg:
+    return SharpaJointPositionActionCfg(
         asset_name=f"{side}_arm",
-        joint_names=[*_ARM_JOINTS, *_hand_joints(side)],
+        joint_names=[*_ARM_JOINTS, *_tracked_finger_joints(side)],
         preserve_order=True,
-        use_default_offset=True,
+        scale=1.0,
+        use_default_offset=False,
     )
 
 
-def _joint_observation(side: str) -> ObservationTermCfg:
+def _joint_observation(side: str, joint_names: list[str]) -> ObservationTermCfg:
     return ObservationTermCfg(
         func=mdp.joint_pos,
-        params={
-            "asset_cfg": SceneEntityCfg(
-                f"{side}_arm", joint_names=[*_ARM_JOINTS, *_hand_joints(side)], preserve_order=True
-            )
-        },
+        params={"asset_cfg": SceneEntityCfg(f"{side}_arm", joint_names=joint_names, preserve_order=True)},
     )
 
 
@@ -186,8 +219,10 @@ class SharpaIiwa14JointActionsCfg:
 
 @configclass
 class SharpaIiwa14PolicyCfg(ObservationGroupCfg):
-    left_joint_pos = _joint_observation("left")
-    right_joint_pos = _joint_observation("right")
+    left_arm_joints = _joint_observation("left", list(_ARM_JOINTS))
+    left_hand_joints = _joint_observation("left", _tracked_finger_joints("left"))
+    right_arm_joints = _joint_observation("right", list(_ARM_JOINTS))
+    right_hand_joints = _joint_observation("right", _tracked_finger_joints("right"))
     concatenate_terms = False
     enable_corruption = False
 
@@ -222,7 +257,6 @@ class SharpaIiwa14(EmbodimentBase):
     def _configure_pose_control(self) -> None:
         from isaaclab_arena.embodiments.sharpa_iiwa14_mimic import SharpaIiwa14MimicEnv
         from isaaclab_arena.embodiments.sharpa_iiwa14_xr_action import SharpaIiwa14XrActionCfg
-        from isaaclab_arena.utils.sharpa_iiwa14_schema import TRACKED_FINGER_JOINT_SUFFIXES
 
         def action(side: str) -> SharpaIiwa14XrActionCfg:
             # Keep the tabletop workspace fixed when moving the arm mounts.
@@ -230,7 +264,7 @@ class SharpaIiwa14(EmbodimentBase):
             return SharpaIiwa14XrActionCfg(
                 asset_name=f"{side}_arm",
                 arm_joints=list(_ARM_JOINTS),
-                finger_joints=[f"{side}_{suffix}" for suffix in TRACKED_FINGER_JOINT_SUFFIXES],
+                finger_joints=_tracked_finger_joints(side),
                 palm_body=f"{side}_hand_C_MC",
                 # Env-local bounds cover the tray and this arm's pickup slot on the 1 m table.
                 workspace_min=(workspace_x - 0.37, 0.08, 1.02),

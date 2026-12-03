@@ -36,7 +36,7 @@ class SharpaIiwa14TwoArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
     embodiment: str = "sharpa_iiwa14"
     teleop_device: str | None = None
     control_mode: str = "joint"
-    """Use 'pose' for robot-frame recording, replay, Mimic and policy rollout. OpenXR implies pose control."""
+    """Use 'pose' for XR recording, replay and Mimic, or 'joint' for absolute joint target rollout."""
     episode_length_s: float = 10.0
     pickup_height: float = 0.05
     """Raise each object by this much above its spawn height to end the pickup subtask [m]."""

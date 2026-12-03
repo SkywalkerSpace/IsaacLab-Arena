@@ -9,14 +9,12 @@ import numpy as np
 import torch
 
 from isaaclab_arena.assets.register import register_policy
-from isaaclab_arena.embodiments.sharpa_iiwa14_mimic import pack_command
 from isaaclab_arena.policy.policy_base import PolicyBase, PolicyCfg
 from isaaclab_arena.utils.sharpa_iiwa14_schema import (
     CAMERA_OBS_KEY,
-    FEATURE_GROUPS,
-    HAND_ACTION_DIM,
+    JOINT_ACTION_TERMS,
+    JOINT_FEATURE_GROUPS,
     LANGUAGE_KEY,
-    SIDES,
     VIDEO_KEY,
 )
 
@@ -32,7 +30,7 @@ class SharpaGr00tPolicyCfg(PolicyCfg):
 
 @register_policy
 class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
-    """Single-environment closed-loop GR00T inference for the Sharpa palm/finger schema."""
+    """Single-environment closed-loop GR00T inference with absolute Sharpa joint targets."""
 
     name = "sharpa_gr00t"
 
@@ -53,8 +51,8 @@ class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
         self._index = 0
         expected = {
             "video": [VIDEO_KEY],
-            "state": list(FEATURE_GROUPS),
-            "action": list(FEATURE_GROUPS),
+            "state": list(JOINT_FEATURE_GROUPS),
+            "action": list(JOINT_FEATURE_GROUPS),
             "language": [LANGUAGE_KEY],
         }
         try:
@@ -87,10 +85,15 @@ class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
 
     def get_action(self, env, observation) -> torch.Tensor:
         base = env.unwrapped
-        if base.num_envs != 1 or base.action_manager.total_action_dim != 2 * HAND_ACTION_DIM:
-            raise ValueError("Sharpa rollout requires --num_envs 1 and --control_mode pose.")
+        manager = base.action_manager
+        if (
+            base.num_envs != 1
+            or tuple(manager.active_terms) != JOINT_ACTION_TERMS
+            or manager.total_action_dim != sum(JOINT_FEATURE_GROUPS.values())
+        ):
+            raise ValueError("Sharpa rollout requires --num_envs 1 and --control_mode joint.")
         if self.action_chunk_transform is not None:
-            raise ValueError("Use --no-action_smoothing for Sharpa quaternion and command-mask actions.")
+            raise ValueError("Use --no-action_smoothing; Sharpa does not apply action chunk transforms.")
         if self._chunk is None or self._index >= self._chunk.shape[1]:
             self._chunk = self._predict(observation, base.device)
             self._index = 0
@@ -105,7 +108,7 @@ class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
         if rgb.shape != (1, 512, 512, 3) or rgb.dtype != np.uint8:
             raise ValueError(f"Expected a uint8 (1, 512, 512, 3) {CAMERA_OBS_KEY}, got {rgb.shape}/{rgb.dtype}.")
         state = {}
-        for key, width in FEATURE_GROUPS.items():
+        for key, width in JOINT_FEATURE_GROUPS.items():
             values = observation["policy"][key].detach().cpu().numpy().astype(np.float32, copy=False)
             if values.shape != (1, width) or not np.isfinite(values).all():
                 raise ValueError(f"Invalid state group {key!r}: expected (1, {width}) finite values.")
@@ -116,18 +119,13 @@ class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
             "language": {LANGUAGE_KEY: [[self.task_description]]},
         })
         horizon = None
-        for key, width in FEATURE_GROUPS.items():
-            values = np.asarray(action[key])
+        joint_targets = []
+        for key, width in JOINT_FEATURE_GROUPS.items():
+            values = np.asarray(action[key], dtype=np.float32)
             if values.ndim != 3 or values.shape[0] != 1 or values.shape[-1] != width or not values.shape[1]:
                 raise ValueError(f"Invalid predicted action group {key!r}: {values.shape}.")
             if not np.isfinite(values).all() or horizon not in (None, values.shape[1]):
                 raise ValueError(f"Non-finite or misaligned predicted action group {key!r}.")
             horizon = values.shape[1]
-        hands = []
-        for side in SIDES:
-            pose = torch.as_tensor(action[f"{side}_palm_pose"][:, : self.config.action_chunk_length], device=device)
-            hand = torch.as_tensor(action[f"{side}_hand"][:, : self.config.action_chunk_length], device=device)
-            if torch.any(torch.linalg.vector_norm(pose[..., 3:7], dim=-1) < 1e-5):
-                raise ValueError(f"GR00T predicted a zero-norm {side} palm quaternion.")
-            hands.append(pack_command(pose.float(), hand.float()))
-        return torch.cat(hands, dim=-1)
+            joint_targets.append(values[:, : self.config.action_chunk_length])
+        return torch.as_tensor(np.concatenate(joint_targets, axis=-1), device=device)

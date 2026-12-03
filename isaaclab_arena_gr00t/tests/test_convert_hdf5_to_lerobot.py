@@ -13,7 +13,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from isaaclab_arena.utils.sharpa_iiwa14_schema import FEATURE_GROUPS
+from isaaclab_arena.utils.sharpa_iiwa14_schema import FEATURE_GROUPS, JOINT_FEATURE_GROUPS
 from isaaclab_arena_gr00t.lerobot.config.dataset_config import Gr00tDatasetConfig
 from isaaclab_arena_gr00t.lerobot.convert_hdf5_to_lerobot import (
     _resolve_video_pairs,
@@ -99,6 +99,11 @@ def test_sharpa_pose_conversion_and_mimic_boundaries(tmp_path, monkeypatch):
     monkeypatch.chdir(TestConstants.repo_root)
     config_path = Path("isaaclab_arena_gr00t/lerobot/config/sharpa_iiwa14_config.yaml")
     config_values = yaml.safe_load(config_path.read_text())
+    config_values.update(
+        feature_layout="sharpa_pose_v1",
+        action_name_sim="actions",
+        modality_template_path=Path(config_values["modality_template_path"]).with_name("modality.json"),
+    )
     hdf5_path = tmp_path / "sharpa.hdf5"
     count = 8
     with h5py.File(hdf5_path, "w") as hdf5_file:
@@ -139,6 +144,39 @@ def test_sharpa_pose_conversion_and_mimic_boundaries(tmp_path, monkeypatch):
         terms["objects_placed"][:] = np.arange(count) >= 2
         with pytest.raises(ValueError, match="precede placement"):
             validate_sharpa_annotations(demos)
+
+
+def test_sharpa_joint_conversion_uses_processed_targets_and_preserves_order(tmp_path, monkeypatch):
+    monkeypatch.chdir(TestConstants.repo_root)
+    config_path = Path("isaaclab_arena_gr00t/lerobot/config/sharpa_iiwa14_config.yaml")
+    config_values = yaml.safe_load(config_path.read_text())
+    hdf5_path = tmp_path / "sharpa_replay.hdf5"
+    count = 3
+    width = sum(JOINT_FEATURE_GROUPS.values())
+    targets = np.arange(count * width, dtype=np.float32).reshape(count, width)
+    measured = targets + 0.5
+    with h5py.File(hdf5_path, "w") as hdf5_file:
+        episode = hdf5_file.create_group("data/demo_0")
+        episode["actions"] = np.zeros((count, 50), dtype=np.float32)
+        episode["processed_actions"] = targets
+        config = Gr00tDatasetConfig(**(config_values | {"data_root": tmp_path, "hdf5_name": hdf5_path.name}))
+        assert config.lerobot_data_dir.name == "lerobot_joint_v1"
+        modality = generate_modality(config)
+        offset = 0
+        for name, size in JOINT_FEATURE_GROUPS.items():
+            for group in ("state", "action"):
+                assert (modality[group][name]["start"], modality[group][name]["end"]) == (offset, offset + size)
+            episode[f"obs/{name}"] = measured[:, offset : offset + size]
+            offset += size
+
+        result = convert_trajectory_to_df(episode, 0, 0, config)
+        assert result["length"] == count
+        np.testing.assert_array_equal(np.stack(result["data"]["action"]), targets)
+        np.testing.assert_array_equal(np.stack(result["data"]["observation.state"]), measured)
+
+        del episode["obs/right_hand_joints"]
+        with pytest.raises(ValueError, match="replay the source demos"):
+            convert_trajectory_to_df(episode, 0, 0, config)
 
 
 def test_g1_convert_hdf5_to_lerobot():

@@ -11,6 +11,7 @@ from isaaclab_arena.utils.sharpa_iiwa14_schema import (
     FINGER_BENDS,
     FINGERS_VALID,
     HAND_ACTION_DIM,
+    JOINT_FEATURE_GROUPS,
     POSE_DIM,
     WRIST_VALID,
 )
@@ -43,6 +44,29 @@ def extract_sharpa_features(trajectory, action_key: str) -> tuple[np.ndarray, np
                 raise ValueError("Sharpa pose data has a non-unit XYZW quaternion.")
             quat[:] = np.where(quat[:, 3:4] < 0, -quat / norm, quat / norm)
     return state, action
+
+
+def extract_sharpa_joint_features(trajectory, action_key: str) -> tuple[np.ndarray, np.ndarray]:
+    """Pair pre-step measured positions with the controller targets applied on that step."""
+    if action_key != "processed_actions":
+        raise ValueError("Sharpa joint conversion requires processed_actions, not pose packets.")
+    if action_key not in trajectory:
+        raise ValueError("Missing processed_actions; replay the source demos with the current Sharpa workflow.")
+    # Replay concatenates action terms in execution order: left arm/hand, then right arm/hand.
+    action = np.asarray(trajectory[action_key], dtype=np.float32)
+    width = sum(JOINT_FEATURE_GROUPS.values())
+    if action.ndim != 2 or action.shape[1] != width or not len(action) or not np.isfinite(action).all():
+        raise ValueError(f"Expected finite, nonempty Sharpa processed_actions with shape (T, {width}), got {action.shape}.")
+
+    groups = []
+    for name, size in JOINT_FEATURE_GROUPS.items():
+        if name not in trajectory["obs"]:
+            raise ValueError(f"Missing obs/{name}; replay the source demos with the current Sharpa workflow.")
+        state = np.asarray(trajectory["obs"][name], dtype=np.float32)
+        if state.shape != (len(action), size) or not np.isfinite(state).all():
+            raise ValueError(f"Expected finite obs/{name} with shape {(len(action), size)}, got {state.shape}.")
+        groups.append(state)
+    return np.concatenate(groups, axis=-1), action
 
 
 def validate_sharpa_annotations(episodes) -> int:

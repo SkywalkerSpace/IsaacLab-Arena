@@ -143,7 +143,7 @@ class Gr00tDatasetConfig:
     )
 
     feature_layout: str = "joints"
-    """Use 'sharpa_pose_v1' for aligned Sharpa palm and finger features instead of joint remapping."""
+    """Use a Sharpa layout for replay rows that already have aligned state, action and camera samples."""
 
     hdf5_file_path: Path = field(init=False)
     lerobot_data_dir: Path = field(init=False)
@@ -152,14 +152,15 @@ class Gr00tDatasetConfig:
     def __post_init__(self):
 
         self.hdf5_file_path = self.data_root / self.hdf5_name
+        output_name = "lerobot_joint_v1" if self.feature_layout == "sharpa_joint_v1" else "lerobot"
         self.lerobot_data_dir = (
             Path(self.output_dir)
             if self.output_dir is not None
-            else self.data_root / self.hdf5_name.replace(".hdf5", "") / "lerobot"
+            else self.data_root / self.hdf5_name.replace(".hdf5", "") / output_name
         )
 
         assert self.hdf5_file_path.exists(), f"{self.hdf5_file_path} does not exist"
-        if self.feature_layout not in ("joints", "sharpa_pose_v1"):
+        if self.feature_layout not in ("joints", "sharpa_pose_v1", "sharpa_joint_v1"):
             raise ValueError(f"Unknown dataset feature_layout: {self.feature_layout!r}")
         if self.feature_layout == "joints":
             assert Path(self.policy_joints_config_path).exists(), f"{self.policy_joints_config_path} does not exist"

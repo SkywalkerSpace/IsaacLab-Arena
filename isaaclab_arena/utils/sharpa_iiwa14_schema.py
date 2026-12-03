@@ -24,6 +24,14 @@ TRACKED_FINGER_JOINT_SUFFIXES = (
     "thumb_CMC_AA",  # Keep the existing flexion channels in their original order.
 )
 SIDES = ("left", "right")
+ARM_JOINT_NAMES = tuple(f"iiwa14_joint_{i}" for i in range(1, 8))
+JOINT_FEATURE_GROUPS = {
+    "left_arm_joints": len(ARM_JOINT_NAMES),
+    "left_hand_joints": len(TRACKED_FINGER_JOINT_SUFFIXES),
+    "right_arm_joints": len(ARM_JOINT_NAMES),
+    "right_hand_joints": len(TRACKED_FINGER_JOINT_SUFFIXES),
+}
+JOINT_ACTION_TERMS = ("left_joint_pos", "right_joint_pos")
 POSE_DIM = 7
 WRIST_VALID = POSE_DIM
 FINGER_BENDS = slice(WRIST_VALID + 1, WRIST_VALID + 1 + len(TRACKED_FINGER_JOINT_SUFFIXES))
@@ -50,3 +58,7 @@ def feature_names() -> list[str]:
         names.extend(f"{side}_palm_{part}" for part in ("x", "y", "z", "qx", "qy", "qz", "qw"))
         names.extend(f"{side}_{suffix}" for suffix in TRACKED_FINGER_JOINT_SUFFIXES)
     return names
+
+
+def joint_feature_names() -> list[str]:
+    return [f"{side}_{name}" for side in SIDES for name in (*ARM_JOINT_NAMES, *TRACKED_FINGER_JOINT_SUFFIXES)]

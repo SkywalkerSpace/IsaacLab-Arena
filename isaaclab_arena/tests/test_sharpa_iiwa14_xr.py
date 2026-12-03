@@ -25,6 +25,7 @@ def _test_sharpa_xr_tracking(simulation_app):
     )
     from isaaclab_arena.environments.arena_env_builder import ArenaEnvBuilder
     from isaaclab_arena.environments.arena_env_builder_cfg import ArenaEnvBuilderCfg
+    from isaaclab_arena.utils.sharpa_iiwa14_schema import JOINT_ACTION_TERMS, JOINT_FEATURE_GROUPS
     from isaaclab_arena_environments.sharpa_iiwa14_two_arm_lift_tray_environment import (
         SharpaIiwa14TwoArmLiftTrayEnvironment,
         SharpaIiwa14TwoArmLiftTrayEnvironmentCfg,
@@ -248,6 +249,25 @@ def _test_sharpa_xr_tracking(simulation_app):
                 actual_w = arm.data.body_link_pos_w.torch[0, palm_id]
                 torch.testing.assert_close(actual_w, goal_w[i], atol=0.025, rtol=0)
             previous_goal_w = goal_w
+        recorded_targets = torch.cat((left.processed_actions, right.processed_actions), dim=-1)
+    finally:
+        env.close()
+        if arena.name in gym.registry:
+            del gym.registry[arena.name]
+
+    arena = SharpaIiwa14TwoArmLiftTrayEnvironment().build(
+        SharpaIiwa14TwoArmLiftTrayEnvironmentCfg(control_mode="joint", randomize_object_poses=False)
+    )
+    env = ArenaEnvBuilder(arena, ArenaEnvBuilderCfg(device="cpu", solve_relations=False)).make_registered()
+    try:
+        obs, _ = env.reset()
+        for name, width in JOINT_FEATURE_GROUPS.items():
+            assert obs["policy"][name].shape == (1, width)
+        env.step(recorded_targets)
+        manager = env.unwrapped.action_manager
+        assert tuple(manager.active_terms) == JOINT_ACTION_TERMS
+        applied = torch.cat([manager.get_term(name).processed_actions for name in JOINT_ACTION_TERMS], dim=-1)
+        torch.testing.assert_close(applied, recorded_targets)
     finally:
         env.close()
         if arena.name in gym.registry:

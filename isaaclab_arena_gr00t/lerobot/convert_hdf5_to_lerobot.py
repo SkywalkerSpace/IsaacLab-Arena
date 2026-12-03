@@ -19,9 +19,9 @@ from typing import Any
 import imageio.v2 as imageio
 import pandas as pd
 
-from isaaclab_arena.utils.sharpa_iiwa14_schema import feature_names
+from isaaclab_arena.utils.sharpa_iiwa14_schema import feature_names, joint_feature_names
 from isaaclab_arena_gr00t.lerobot.config.dataset_config import Gr00tDatasetConfig
-from isaaclab_arena_gr00t.lerobot.sharpa_dataset import extract_sharpa_features
+from isaaclab_arena_gr00t.lerobot.sharpa_dataset import extract_sharpa_features, extract_sharpa_joint_features
 from isaaclab_arena_gr00t.utils.image_conversion import resize_frames_with_padding
 from isaaclab_arena_gr00t.utils.io_utils import (
     create_config_from_yaml,
@@ -243,6 +243,8 @@ def get_feature_info(
     """
     if config.feature_layout == "sharpa_pose_v1":
         feature_labels = feature_names()
+    elif config.feature_layout == "sharpa_joint_v1":
+        feature_labels = joint_feature_names()
     else:
         policy_joints_config = load_robot_joints_config_from_yaml(config.policy_joints_config_path)
         feature_labels = [name for group in policy_joints_config.values() for name in group]
@@ -269,6 +271,11 @@ def get_feature_info(
             features[column]["names"] = feature_labels
 
     return features
+
+
+def _extract_aligned_sharpa_features(trajectory, config: Gr00tDatasetConfig) -> tuple[np.ndarray, np.ndarray]:
+    extract = extract_sharpa_joint_features if config.feature_layout == "sharpa_joint_v1" else extract_sharpa_features
+    return extract(trajectory, config.action_name_sim)
 
 
 def extract_teleop_command(trajectory: h5py.Dataset, teleop_key: str, config: Gr00tDatasetConfig) -> dict[str, Any]:
@@ -389,8 +396,8 @@ def convert_trajectory_to_df(
     return_dict = {}
     data = {}
 
-    if config.feature_layout == "sharpa_pose_v1":
-        state, action = extract_sharpa_features(trajectory, config.action_name_sim)
+    if config.feature_layout != "joints":
+        state, action = _extract_aligned_sharpa_features(trajectory, config)
         data[config.lerobot_keys["state"]] = list(state)
         data[config.lerobot_keys["action"]] = list(action)
         joint_keys = ()
@@ -549,11 +556,11 @@ def convert_hdf5_to_lerobot(config: Gr00tDatasetConfig, *, skip_failed_episodes:
 
     try:
         video_pairs = _resolve_video_pairs(config, hdf5_data, trajectory_ids)
-        if config.feature_layout == "sharpa_pose_v1":
+        if config.feature_layout != "joints":
             for trajectory_id in trajectory_ids:
                 trajectory = hdf5_data[trajectory_id]
                 try:
-                    _, action = extract_sharpa_features(trajectory, config.action_name_sim)
+                    _, action = _extract_aligned_sharpa_features(trajectory, config)
                     for camera, _ in video_pairs:
                         frames = trajectory["camera_obs"][camera]
                         expected_shape = (len(action), *config.original_image_size)
@@ -666,10 +673,10 @@ def convert_hdf5_to_lerobot(config: Gr00tDatasetConfig, *, skip_failed_episodes:
                 error_message = error_queue.get_nowait()
             except Empty:
                 break
-            if config.feature_layout == "sharpa_pose_v1":
+            if config.feature_layout != "joints":
                 raise RuntimeError(error_message)
             print(f"Error in worker process for video creation: {error_message}")
-        if config.feature_layout == "sharpa_pose_v1" and any(worker.exitcode != 0 for worker in workers):
+        if config.feature_layout != "joints" and any(worker.exitcode != 0 for worker in workers):
             raise RuntimeError("A Sharpa video worker exited before completing conversion.")
 
         # 3.4. Generate info.json (AFTER all videos are created)

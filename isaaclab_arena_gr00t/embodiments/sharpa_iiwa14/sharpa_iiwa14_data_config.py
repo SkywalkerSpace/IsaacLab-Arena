@@ -3,14 +3,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""GR00T N1.6 registration for Sharpa env-local palms and absolute finger targets."""
+"""GR00T N1.6 registration for measured Sharpa joints and absolute joint targets."""
 
 from gr00t.configs.data.embodiment_configs import register_modality_config
 from gr00t.data.embodiment_tags import EmbodimentTag
 from gr00t.data.types import ActionConfig, ActionFormat, ActionRepresentation, ActionType, ModalityConfig
 
 # Keep this file importable in the separate GR00T runtime without Arena or Isaac Sim.
-_KEYS = ["left_palm_pose", "left_hand", "right_palm_pose", "right_hand"]
+_KEYS = ["left_arm_joints", "left_hand_joints", "right_arm_joints", "right_hand_joints"]
 
 sharpa_iiwa14_config = {
     "video": ModalityConfig(delta_indices=[0], modality_keys=["front_view"]),
@@ -18,7 +18,7 @@ sharpa_iiwa14_config = {
     "action": ModalityConfig(
         delta_indices=list(range(16)),
         modality_keys=_KEYS,
-        # The absolute XYZW vectors are numeric features, not GR00T's relative-EEF representation.
+        # Train on the controller's absolute joint targets, not relative EEF commands.
         action_configs=[
             ActionConfig(rep=ActionRepresentation.ABSOLUTE, type=ActionType.NON_EEF, format=ActionFormat.DEFAULT)
             for _ in _KEYS
