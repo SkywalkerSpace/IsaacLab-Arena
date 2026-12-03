@@ -293,8 +293,10 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
         def wrist_camera(side: str) -> CameraCfg:
             # The palm rigid body is nested in the imported USD, under the arm's kinematic chain.
             link_path = "/".join(f"iiwa14_link_{index}" for index in range(8))
-            s, c = math.sin(math.pi / 12), math.cos(math.pi / 12)
-            # The mirrored palms have opposite local Y axes at home. Roll the right image upright.
+            # Aim the ROS optical axis (+Z) 55 degrees toward -X to frame the palm and fingers.
+            half_tilt = math.radians(55.0) / 2
+            s, c = math.sin(half_tilt), math.cos(half_tilt)
+            # Keep the same optical direction on both sides, with a 180-degree roll on the right.
             rotation_xyzw = (0.0, -s, 0.0, c) if side == "left" else (-s, 0.0, c, 0.0)
             return CameraCfg(
                 prim_path=(
@@ -306,9 +308,8 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
                 data_types=["rgb"],
                 spawn=sim_utils.PinholeCameraCfg(focal_length=18.15, clipping_range=(0.025, 2.0)),
                 offset=CameraCfg.OffsetCfg(
-                    # Both Sharpa palms extend along local +Z. Put the camera on the +X side
-                    # and tilt its ROS forward axis (local +Z) toward the fingers (XYZW).
-                    pos=(0.12, 0.0, 0.035),
+                    # Stay off the +X side of the palm and just behind its root, toward the wrist (-Z).
+                    pos=(0.15, 0.0, -0.025),
                     rot=rotation_xyzw,
                     convention="ros",
                 ),
@@ -340,7 +341,8 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
                     data_types=["rgb"],
                     spawn=sim_utils.PinholeCameraCfg(focal_length=18.15, clipping_range=(0.05, 5.0)),
                     offset=CameraCfg.OffsetCfg(
-                        pos=(0.0, 1.7, 1.85),
+                        # Match GR1's tabletop clearance and pitch, centered between the Sharpa arms.
+                        pos=(0.0, 1.0, TABLE_SURFACE_HEIGHT + 0.35),
                         rot=(0.0922959556, 0.0922959556, -0.7010573846, 0.7010573846),
                         convention="world",
                     ),
