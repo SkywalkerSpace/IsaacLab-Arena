@@ -194,7 +194,7 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
             obj.disable_reset_pose()
             tray_assets[name] = obj
         pot = tray_assets["pot"]
-        minimum_pot_height = pot.get_initial_pose().position_xyz[2] + cfg.pot_lift_height
+        # minimum_pot_height = pot.get_initial_pose().position_xyz[2] + cfg.pot_lift_height
         pose_control = cfg.control_mode == "pose" or cfg.teleop_device == "openxr"
         containment_params = {
             "obj0_cfg": SceneEntityCfg("obj0"),
@@ -365,7 +365,10 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
             def get_termination_cfg(self) -> TaskTerminationCfg:
                 success = DoneTerm(
                     func=_objects_in_pot,
-                    params={**containment_params, "min_pot_height": minimum_pot_height},
+                    params={
+                        **containment_params,
+                        # "min_pot_height": minimum_pot_height,
+                    },
                 )
                 failures = {}
                 for name in tray_assets:

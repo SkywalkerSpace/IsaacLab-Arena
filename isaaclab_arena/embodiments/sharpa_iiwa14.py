@@ -33,11 +33,11 @@ _USD_NAMES = {
 STAND_HEIGHT = 1.00
 _ARM_SCALE = 1.0
 # Set the mounts back from the table so J4 can retract farther before reaching its limit.
-_STAND_Y = -0.17
+_STAND_Y = -0.37
 _MOUNT_X = {"left": -0.25, "right": 0.25}
 _ARM_JOINTS = ARM_JOINT_NAMES
 _BASE_YAW_DEG = {"left": 115.0, "right": -115.0}
-# Keep the palms at (±0.25, 0.41, 1.20) m, facing each other with thumbs up.
+# Keep the palms at (±0.25, 0.21, 1.20) m, facing each other with thumbs up.
 # The elbows stay outboard, with 26 degrees of J4 travel toward full flexion from home.
 _ARM_HOME_DEG = {
     "left": (0.2, 63.0, -35.9, -93.9, 7.0, -58.3, 13.1),
