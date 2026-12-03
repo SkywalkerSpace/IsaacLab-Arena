@@ -13,7 +13,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from isaaclab_arena.utils.sharpa_iiwa14_schema import FEATURE_GROUPS, JOINT_FEATURE_GROUPS
+from isaaclab_arena.utils.sharpa_iiwa14_schema import CAMERA_VIDEO_KEYS, FEATURE_GROUPS, JOINT_FEATURE_GROUPS
 from isaaclab_arena_gr00t.lerobot.config.dataset_config import Gr00tDatasetConfig
 from isaaclab_arena_gr00t.lerobot.convert_hdf5_to_lerobot import (
     _resolve_video_pairs,
@@ -93,6 +93,33 @@ def test_gr1_two_arm_requires_front_camera(tmp_path, monkeypatch):
     assert video_pairs[-1] == ("front_cam_rgb", "observation.images.front_view")
     template = json.loads(Path(config.modality_template_path).read_text())
     assert generate_modality(config, video_pairs)["video"] == template["video"]
+
+
+def test_sharpa_joint_dataset_requires_all_four_cameras(tmp_path, monkeypatch):
+    monkeypatch.chdir(TestConstants.repo_root)
+    config_path = Path("isaaclab_arena_gr00t/lerobot/config/sharpa_iiwa14_config.yaml")
+    config_values = yaml.safe_load(config_path.read_text())
+    hdf5_path = tmp_path / "sharpa_replay.hdf5"
+    config = Gr00tDatasetConfig(**(config_values | {"data_root": tmp_path, "hdf5_name": hdf5_path.name}))
+    expected_pairs = [(f"{name}_rgb", f"observation.images.{key}") for name, key in CAMERA_VIDEO_KEYS.items()]
+
+    with h5py.File(hdf5_path, "w") as hdf5_file:
+        cameras = hdf5_file.create_group("data/demo_0/camera_obs")
+        for camera_name, _ in expected_pairs[:-1]:
+            cameras.create_dataset(camera_name, data=[0])
+
+    with pytest.raises(KeyError, match="front_cam_rgb.*demo_0"):
+        convert_hdf5_to_lerobot(config)
+    assert not config.lerobot_data_dir.exists()
+
+    with h5py.File(hdf5_path, "r+") as hdf5_file:
+        hdf5_file["data/demo_0/camera_obs"].create_dataset("front_cam_rgb", data=[0])
+        video_pairs = _resolve_video_pairs(config, hdf5_file["data"], ["demo_0"])
+
+    assert video_pairs == expected_pairs
+    video = generate_modality(config, video_pairs)["video"]
+    assert list(video) == list(CAMERA_VIDEO_KEYS.values())
+    assert video == json.loads(Path(config.modality_template_path).read_text())["video"]
 
 
 def test_sharpa_pose_conversion_and_mimic_boundaries(tmp_path, monkeypatch):

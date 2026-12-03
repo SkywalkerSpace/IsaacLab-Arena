@@ -11,11 +11,10 @@ import torch
 from isaaclab_arena.assets.register import register_policy
 from isaaclab_arena.policy.policy_base import PolicyBase, PolicyCfg
 from isaaclab_arena.utils.sharpa_iiwa14_schema import (
-    CAMERA_OBS_KEY,
+    CAMERA_VIDEO_KEYS,
     JOINT_ACTION_TERMS,
     JOINT_FEATURE_GROUPS,
     LANGUAGE_KEY,
-    VIDEO_KEY,
 )
 
 
@@ -50,7 +49,7 @@ class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
         self._chunk = None
         self._index = 0
         expected = {
-            "video": [VIDEO_KEY],
+            "video": list(CAMERA_VIDEO_KEYS.values()),
             "state": list(JOINT_FEATURE_GROUPS),
             "action": list(JOINT_FEATURE_GROUPS),
             "language": [LANGUAGE_KEY],
@@ -104,9 +103,16 @@ class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
     def _predict(self, observation, device) -> torch.Tensor:
         if self._client is None or self.task_description is None:
             raise RuntimeError("The Sharpa policy must be connected and have a task instruction before inference.")
-        rgb = observation["camera_obs"][CAMERA_OBS_KEY][..., :3].detach().cpu().numpy()
-        if rgb.shape != (1, 512, 512, 3) or rgb.dtype != np.uint8:
-            raise ValueError(f"Expected a uint8 (1, 512, 512, 3) {CAMERA_OBS_KEY}, got {rgb.shape}/{rgb.dtype}.")
+        video = {}
+        camera_obs = observation.get("camera_obs", {})
+        for camera_name, video_key in CAMERA_VIDEO_KEYS.items():
+            obs_key = f"{camera_name}_rgb"
+            if obs_key not in camera_obs:
+                raise ValueError(f"Missing camera observation {obs_key!r}; enable all four Sharpa cameras.")
+            rgb = camera_obs[obs_key][..., :3].detach().cpu().numpy()
+            if rgb.shape != (1, 512, 512, 3) or rgb.dtype != np.uint8:
+                raise ValueError(f"Expected a uint8 (1, 512, 512, 3) {obs_key}, got {rgb.shape}/{rgb.dtype}.")
+            video[video_key] = rgb[:, None]
         state = {}
         for key, width in JOINT_FEATURE_GROUPS.items():
             values = observation["policy"][key].detach().cpu().numpy().astype(np.float32, copy=False)
@@ -114,7 +120,7 @@ class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
                 raise ValueError(f"Invalid state group {key!r}: expected (1, {width}) finite values.")
             state[key] = values[:, None]
         action, _ = self._client.get_action({
-            "video": {VIDEO_KEY: rgb[:, None]},
+            "video": video,
             "state": state,
             "language": {LANGUAGE_KEY: [[self.task_description]]},
         })

@@ -11,6 +11,11 @@
     "right_arm_joints": {"start": 23, "end": 30},
     "right_hand_joints": {"start": 30, "end": 46}
   },
-  "video": {"front_view": {"original_key": "observation.images.front_view"}},
+  "video": {
+    "ego_view": {"original_key": "observation.images.ego_view"},
+    "left_wrist": {"original_key": "observation.images.left_wrist"},
+    "right_wrist": {"original_key": "observation.images.right_wrist"},
+    "front_view": {"original_key": "observation.images.front_view"}
+  },
   "annotation": {"human.action.task_description": {"original_key": "task_index"}}
 }

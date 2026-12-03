@@ -5,7 +5,7 @@
 
 # Input is pose replay with pre-step measured joints and post-step controller targets.
 data_root: datasets/
-hdf5_name: sharpa_iiwa14_two_arm_lift_tray_recorded_3_joint_v1_replay.hdf5
+hdf5_name: sharpa_iiwa14_two_arm_lift_tray_recorded_3_joint_v1_4cam_replay.hdf5
 language_instruction: "Place both objects in the tray, then lift the tray with both hands."
 task_index: 0
 feature_layout: sharpa_joint_v1
@@ -14,8 +14,12 @@ fps: 50
 action_name_sim: processed_actions
 state_name_lerobot: observation.state
 action_name_lerobot: action
-pov_cam_name_sim: [front_cam_rgb]
-video_name_lerobot: [observation.images.front_view]
+pov_cam_name_sim: [robot_pov_cam_rgb, left_wrist_cam_rgb, right_wrist_cam_rgb, front_cam_rgb]
+video_name_lerobot:
+  - observation.images.ego_view
+  - observation.images.left_wrist
+  - observation.images.right_wrist
+  - observation.images.front_view
 task_description_lerobot: annotation.human.action.task_description
 original_image_size: [512, 512, 3]
 target_image_size: [512, 512, 3]

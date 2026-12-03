@@ -47,8 +47,13 @@ FEATURE_GROUPS = {
     "right_palm_pose": POSE_DIM,
     "right_hand": len(TRACKED_FINGER_JOINT_SUFFIXES),
 }
-CAMERA_OBS_KEY = "front_cam_rgb"
-VIDEO_KEY = "front_view"
+# Ordered scene sensor names and their LeRobot/GR00T video aliases.
+CAMERA_VIDEO_KEYS = {
+    "robot_pov_cam": "ego_view",
+    "left_wrist_cam": "left_wrist",
+    "right_wrist_cam": "right_wrist",
+    "front_cam": "front_view",
+}
 LANGUAGE_KEY = "annotation.human.action.task_description"
 
 

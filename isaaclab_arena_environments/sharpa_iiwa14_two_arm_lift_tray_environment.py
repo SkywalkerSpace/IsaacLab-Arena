@@ -86,14 +86,16 @@ class SharpaIiwa14TwoArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
 def _configure_lift_tray(env_cfg: IsaacLabArenaManagerBasedRLEnvCfg) -> IsaacLabArenaManagerBasedRLEnvCfg:
     from isaaclab_arena.environments.isaaclab_arena_manager_based_env_cfg import set_control_rate_50hz
 
-    has_camera = getattr(env_cfg.scene, "front_cam", None) is not None
-    if has_camera:
-        env_cfg.image_obs_list = ["front_cam"]
+    from isaaclab_arena.utils.sharpa_iiwa14_schema import CAMERA_VIDEO_KEYS
+
+    image_obs_list = [name for name in CAMERA_VIDEO_KEYS if getattr(env_cfg.scene, name, None) is not None]
+    if image_obs_list:
+        env_cfg.image_obs_list = image_obs_list
     if hasattr(env_cfg.actions, "left_hand_tracking"):
         from isaaclab_arena.embodiments.sharpa_iiwa14_mimic import SharpaDemoRecorderCfg
 
         env_cfg.demo_recorder_config = SharpaDemoRecorderCfg()
-        if not has_camera:
+        if not image_obs_list:
             env_cfg.demo_recorder_config.record_pre_step_flat_camera_observations = None
     return set_control_rate_50hz(env_cfg)
 
@@ -288,20 +290,61 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
             concatenate_terms = False
             enable_corruption = False
 
+        def wrist_camera(side: str) -> CameraCfg:
+            # The palm rigid body is nested in the imported USD, under the arm's kinematic chain.
+            link_path = "/".join(f"iiwa14_link_{index}" for index in range(8))
+            s, c = math.sin(math.pi / 12), math.cos(math.pi / 12)
+            # The mirrored palms have opposite local Y axes at home. Roll the right image upright.
+            rotation_xyzw = (0.0, -s, 0.0, c) if side == "left" else (-s, 0.0, c, 0.0)
+            return CameraCfg(
+                prim_path=(
+                    f"{{ENV_REGEX_NS}}/{side.title()}Arm/Geometry/{link_path}/iiwa14_link_ee/"
+                    f"sharpa_mount/{side}_hand_C_MC/{side.title()}WristCam"
+                ),
+                height=512,
+                width=512,
+                data_types=["rgb"],
+                spawn=sim_utils.PinholeCameraCfg(focal_length=18.15, clipping_range=(0.025, 2.0)),
+                offset=CameraCfg.OffsetCfg(
+                    # Both Sharpa palms extend along local +Z. Put the camera on the +X side
+                    # and tilt its ROS forward axis (local +Z) toward the fingers (XYZW).
+                    pos=(0.12, 0.0, 0.035),
+                    rot=rotation_xyzw,
+                    convention="ros",
+                ),
+            )
+
         @configclass
         class LiftTrayCameraCfg(ArenaCameraCfg):
-            front_cam = CameraCfg(
-                prim_path="{ENV_REGEX_NS}/FrontCam",
+            robot_pov_cam = CameraCfg(
+                prim_path="{ENV_REGEX_NS}/RobotPovCam",
                 height=512,
                 width=512,
                 data_types=["rgb"],
                 spawn=sim_utils.PinholeCameraCfg(focal_length=18.15, clipping_range=(0.05, 5.0)),
                 offset=CameraCfg.OffsetCfg(
-                    pos=(0.0, 1.7, 1.85),
-                    rot=(0.0922959556, 0.0922959556, -0.7010573846, 0.7010573846),
+                    # Sharpa has no head link. Use a fixed view from between the two arm mounts,
+                    # looking along +Y and down 35 degrees toward the table (XYZW).
+                    pos=(0.0, -0.25, 1.65),
+                    rot=(-0.21263111, 0.21263111, 0.67437972, 0.67437972),
                     convention="world",
                 ),
             )
+            left_wrist_cam = wrist_camera("left")
+            right_wrist_cam = wrist_camera("right")
+            if ENABLE_FRONT_CAM:
+                front_cam = CameraCfg(
+                    prim_path="{ENV_REGEX_NS}/FrontCam",
+                    height=512,
+                    width=512,
+                    data_types=["rgb"],
+                    spawn=sim_utils.PinholeCameraCfg(focal_length=18.15, clipping_range=(0.05, 5.0)),
+                    offset=CameraCfg.OffsetCfg(
+                        pos=(0.0, 1.7, 1.85),
+                        rot=(0.0922959556, 0.0922959556, -0.7010573846, 0.7010573846),
+                        convention="world",
+                    ),
+                )
 
         class LiftTrayCompletionCriteria(CompletionCriteria):
             def __post_init__(self):

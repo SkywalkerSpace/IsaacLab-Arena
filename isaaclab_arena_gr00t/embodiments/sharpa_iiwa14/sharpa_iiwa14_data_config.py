@@ -13,7 +13,7 @@ from gr00t.data.types import ActionConfig, ActionFormat, ActionRepresentation, A
 _KEYS = ["left_arm_joints", "left_hand_joints", "right_arm_joints", "right_hand_joints"]
 
 sharpa_iiwa14_config = {
-    "video": ModalityConfig(delta_indices=[0], modality_keys=["front_view"]),
+    "video": ModalityConfig(delta_indices=[0], modality_keys=["ego_view", "left_wrist", "right_wrist", "front_view"]),
     "state": ModalityConfig(delta_indices=[0], modality_keys=_KEYS),
     "action": ModalityConfig(
         delta_indices=list(range(16)),

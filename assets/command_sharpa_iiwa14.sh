@@ -18,6 +18,7 @@ usage() {
     '        train, open-loop, serve, evaluate' \
     'Start with 3 demos; keep DATA_SOURCE=recorded to train on the validated recording baseline.' \
     'Set DATA_SOURCE=generated for convert/train/evaluation of the Mimic-generated dataset.' \
+    'Replay and convert again for four-camera training; old single-camera checkpoints are incompatible.' \
     'Arena: ARENA_PYTHON (default python), optional LAB_ROOT, CLOUDXR_ENV (default cloudxrjs).' \
     'GR00T: optional GROOT_ROOT, BASE_MODEL, MODEL_DIR, CHECKPOINT, CUDA_VISIBLE_DEVICES.' \
     'Run serve in a separate shell before evaluate, with the same CHECKPOINT and PORT.'
@@ -43,16 +44,16 @@ EPISODE_LENGTH_S=${EPISODE_LENGTH_S:-30}
 RECORDED="datasets/${TASK}_recorded_${RECORDED_COUNT}.hdf5"
 ANNOTATED="datasets/${TASK}_annotated_${RECORDED_COUNT}.hdf5"
 GENERATED="datasets/${TASK}_generated_${RECORDED_COUNT}_${GENERATED_COUNT}.hdf5"
-# Keep the old pose-only replay outputs and checkpoints intact.
-RECORDED_REPLAY="${RECORDED%.hdf5}_joint_v1_replay.hdf5"
-GENERATED_REPLAY="${GENERATED%.hdf5}_joint_v1_replay.hdf5"
+# Keep previous replay outputs and checkpoints intact.
+RECORDED_REPLAY="${RECORDED%.hdf5}_joint_v1_4cam_replay.hdf5"
+GENERATED_REPLAY="${GENERATED%.hdf5}_joint_v1_4cam_replay.hdf5"
 case "$DATA_SOURCE" in
   recorded) INPUT_REPLAY=$RECORDED_REPLAY ;;
   generated) INPUT_REPLAY=$GENERATED_REPLAY ;;
   *) fail 'DATA_SOURCE must be recorded or generated.' ;;
 esac
 DATASET="$ROOT/${INPUT_REPLAY%.hdf5}/lerobot_joint_v1"
-MODEL_DIR=${MODEL_DIR:-"$ROOT/models/${TASK}_${DATA_SOURCE}_joint_v1_${RECORDED_COUNT}_${GENERATED_COUNT}"}
+MODEL_DIR=${MODEL_DIR:-"$ROOT/models/${TASK}_${DATA_SOURCE}_joint_v1_4cam_${RECORDED_COUNT}_${GENERATED_COUNT}"}
 BASE_MODEL=${BASE_MODEL:-nvidia/GR00T-N1.6-3B}
 CHECKPOINT=${CHECKPOINT:-"$MODEL_DIR/checkpoint-${MAX_STEPS:-100}"}
 MODALITY="$ROOT/isaaclab_arena_gr00t/embodiments/sharpa_iiwa14/sharpa_iiwa14_data_config.py"
@@ -65,7 +66,8 @@ REGISTER=(--external_callback isaaclab_arena.environments.isaaclab_interop.envir
 replay() {
   require_file "$1"
   require_new "$2"
-  run_arena assets/replay_record_demos.py --device cpu --viz none --enable_cameras --camera_names front_cam \
+  run_arena assets/replay_record_demos.py --device cpu --viz none --enable_cameras \
+    --camera_names robot_pov_cam left_wrist_cam right_wrist_cam front_cam \
     --dataset_file "$1" --output_file "$2" --validate_success_rate \
     "${REGISTER[@]}" "${POSE_ENV_ARGS[@]}" --randomization_seed "$SEED"
 }
