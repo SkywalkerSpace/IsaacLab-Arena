@@ -44,6 +44,48 @@ def _limit_norm(value: torch.Tensor, maximum: float) -> torch.Tensor:
     return value * (maximum / norm.clamp_min(maximum))
 
 
+_IK_DAMPING = 0.04
+_LIMIT_MARGIN_RAD = math.radians(3.0)
+_POSITION_RECOVERY_THRESHOLD_M = 0.02
+
+
+def _recover_position_at_joint_limits(
+    desired: torch.Tensor,
+    position: torch.Tensor,
+    limits: torch.Tensor,
+    jacobian: torch.Tensor,
+    position_error: torch.Tensor,
+    moving: torch.Tensor,
+) -> torch.Tensor:
+    """Recover blocked translation with the remaining joints, allowing some wrist rotation."""
+    lower, upper = limits.unbind(dim=-1)
+    bounded = desired.clamp(lower, upper)
+    blocked = ((bounded <= lower + _LIMIT_MARGIN_RAD) & (bounded <= position)) | (
+        (bounded >= upper - _LIMIT_MARGIN_RAD) & (bounded >= position)
+    )
+    step = bounded - position
+    residual = position_error - (jacobian @ step.unsqueeze(-1)).squeeze(-1)
+    recover = (
+        moving
+        & blocked.any(dim=-1)
+        & (position_error.norm(dim=-1) > _POSITION_RECOVERY_THRESHOLD_M)
+        & (residual.norm(dim=-1) > _POSITION_RECOVERY_THRESHOLD_M)
+    )
+    if not torch.any(recover):
+        return bounded
+
+    # Preserve the pose solution away from the limits. At a limit, spend the remaining freedom
+    # on positioning the palm instead of repeatedly asking the saturated joint to move farther.
+    free_jacobian = jacobian.masked_fill(blocked.unsqueeze(-2), 0.0)
+    jt = free_jacobian.transpose(-1, -2)
+    regularizer = _IK_DAMPING**2 * torch.eye(3, device=jacobian.device, dtype=jacobian.dtype)
+    correction = jt @ torch.linalg.solve_ex(free_jacobian @ jt + regularizer, residual.unsqueeze(-1)).result
+    candidate = (bounded + correction.squeeze(-1)).clamp(lower, upper)
+    candidate_residual = position_error - (jacobian @ (candidate - position).unsqueeze(-1)).squeeze(-1)
+    improves = candidate_residual.norm(dim=-1) < residual.norm(dim=-1)
+    return torch.where((recover & improves).unsqueeze(-1), candidate, bounded)
+
+
 class SharpaIiwa14XrAction(ActionTerm):
     """Convert one wrist/finger packet to bounded joint targets for one fixed-base arm."""
 
@@ -67,7 +109,7 @@ class SharpaIiwa14XrAction(ActionTerm):
             DifferentialIKControllerCfg(
                 command_type="pose",
                 ik_method="dls",
-                ik_params={"lambda_val": 0.04},
+                ik_params={"lambda_val": _IK_DAMPING},
                 # Favor reaching the palm position when the requested wrist rotation conflicts with it.
                 orientation_weight=0.5,
                 joint_limit_avoidance_gain=0.02,
@@ -110,12 +152,14 @@ class SharpaIiwa14XrAction(ActionTerm):
         self._wrist_tracked[ids] = False
         self._fingers_tracked[ids] = False
         self._raw_actions[ids] = 0.0
+        self._gravity[ids] = 0.0
 
     def process_actions(self, actions: torch.Tensor) -> None:
         self._raw_actions[:] = actions
         data = self._asset.data
         # Refresh arm gravity feedforward once per control step, not at every physics substep.
         torch.index_select(data.gravity_compensation_forces.torch, -1, self._arm_columns, out=self._gravity)
+        self._gravity.nan_to_num_(nan=0.0, posinf=0.0, neginf=0.0)
         p_W_P = data.body_link_pos_w.torch[:, self._palm_id]
         q_W_P = data.body_link_quat_w.torch[:, self._palm_id]
         initialize = ~self._initialized
@@ -193,10 +237,12 @@ class SharpaIiwa14XrAction(ActionTerm):
         jac_b = torch.cat((R_B_W @ jac_w[:, :3], R_B_W @ jac_w[:, 3:]), dim=1)
         position = data.joint_pos.torch[:, self._arm_ids]
         desired = self._ik.compute(p_B_P, q_B_P, jac_b, position)
+        limits = data.soft_joint_pos_limits.torch[:, self._arm_ids]
+        desired = _recover_position_at_joint_limits(desired, position, limits, jac_b[:, :3], p_B_goal - p_B_P, moving)
         self._slew_target(
             self._target[:, : self._num_arm],
             desired,
-            data.soft_joint_pos_limits.torch[:, self._arm_ids],
+            limits,
             moving,
             self.cfg.arm_speed_rad_s,
             coordinated=True,

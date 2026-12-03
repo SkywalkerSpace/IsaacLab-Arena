@@ -15,6 +15,7 @@ def _test_sharpa_xr_tracking(simulation_app):
     from pxr import Usd, UsdPhysics, UsdShade
 
     from isaaclab_arena.assets.registries import DeviceRegistry
+    from isaaclab_arena.embodiments.sharpa_iiwa14_xr_action import _recover_position_at_joint_limits
     from isaaclab_arena.embodiments.sharpa_iiwa14_xr_input import (
         FINGER_BENDS,
         FINGERS_VALID,
@@ -61,6 +62,22 @@ def _test_sharpa_xr_tracking(simulation_app):
     assert partial[WRIST_VALID] == 1 and partial[FINGERS_VALID] == 0
     valid[1] = False
     assert not encode_hand(joints, orientations, valid, "right").any()
+
+    # Mirrored elbows demand motion beyond opposite limits. The other axis can still
+    # translate the palms. A wrist-only request or an invalid packet must not take that path.
+    position = torch.zeros((4, 7))
+    position[:, 3] = torch.tensor([-2.0, 2.0, -2.0, 2.0])
+    desired = position.clone()
+    desired[:, 3] *= 1.05
+    limits = torch.tensor([-2.0, 2.0]).expand(4, 7, 2)
+    jacobian = torch.zeros((4, 3, 7))
+    jacobian[:, 1, 0] = 0.25
+    error = torch.tensor([[0.0, -0.08, 0.0], [0.0, -0.08, 0.0], [0.0, 0.0, 0.0], [0.0, -0.08, 0.0]])
+    moving = torch.tensor([True, True, True, False])
+    recovered = _recover_position_at_joint_limits(desired, position, limits, jacobian, error, moving)
+    torch.testing.assert_close(recovered[:, 3], position[:, 3])
+    torch.testing.assert_close(recovered[2:], position[2:])
+    assert torch.all((recovered[:2, 0] - position[:2, 0]) * 0.25 < -0.07)
 
     arena = SharpaIiwa14TwoArmLiftTrayEnvironment().build(
         SharpaIiwa14TwoArmLiftTrayEnvironmentCfg(teleop_device="openxr", randomize_object_poses=False)
@@ -206,6 +223,31 @@ def _test_sharpa_xr_tracking(simulation_app):
         for i, (arm, palm_id) in enumerate(palm_links.values()):
             actual = arm.data.body_link_pos_w.torch[0, palm_id] - scene.env_origins[0]
             torch.testing.assert_close(actual, pickup_goals[i], atol=0.02, rtol=0)
+
+        # Retract from home first, then reach the far pickup row without recalibrating XR.
+        env.reset()
+        hands[0] = action.new_tensor(left_neutral)
+        hands[1] = action.new_tensor(neutral)
+        env.step(action)
+        p_home_w = torch.stack([arm.data.body_link_pos_w.torch[0, palm_id] for arm, palm_id in palm_links.values()])
+        for arm, _ in palm_links.values():
+            j4_ids, _ = arm.find_joints("iiwa14_joint_4")
+            q_home = arm.data.default_joint_pos.torch[0, j4_ids]
+            lower, upper = arm.data.joint_pos_limits.torch[0, j4_ids].unbind(dim=-1)
+            assert torch.all(torch.minimum(q_home - lower, upper - q_home) > np.deg2rad(20))
+
+        previous_goal_w = p_home_w
+        for goals in ([[-0.25, 0.33, 1.20], [0.25, 0.33, 1.20]], [[-0.15, 0.55, 1.14], [0.15, 0.55, 1.14]]):
+            goal_w = action.new_tensor(goals) + scene.env_origins[0]
+            increment = (goal_w - previous_goal_w) / 10
+            for step in range(80):
+                if step < 10:
+                    hands[:, :3] += increment
+                env.step(action)
+            for i, (arm, palm_id) in enumerate(palm_links.values()):
+                actual_w = arm.data.body_link_pos_w.torch[0, palm_id]
+                torch.testing.assert_close(actual_w, goal_w[i], atol=0.025, rtol=0)
+            previous_goal_w = goal_w
     finally:
         env.close()
         if arena.name in gym.registry:

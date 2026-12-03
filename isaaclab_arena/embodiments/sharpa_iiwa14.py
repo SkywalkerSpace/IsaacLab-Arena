@@ -29,16 +29,16 @@ _USD_NAMES = {
 }
 STAND_HEIGHT = 1.00
 _ARM_SCALE = 0.80
-# The near tabletop edge is at Y=0.169 m and the stand ends at Y=0.04 m.
-_STAND_Y = -0.10
+# Set the mounts back from the table so J4 can retract farther before reaching its limit.
+_STAND_Y = -0.17
 _MOUNT_X = {"left": -0.25, "right": 0.25}
 _ARM_JOINTS = tuple(f"iiwa14_joint_{i}" for i in range(1, 8))
 _BASE_YAW_DEG = {"left": 115.0, "right": -115.0}
-# Facing +Y from behind the stand, the elbows sit ~0.10 m outboard of the mounts.
-# The palms stay in front at (±0.25, 0.41, 1.20) m, vertical and facing each other, thumbs up.
+# Keep the palms at (±0.25, 0.41, 1.20) m, facing each other with thumbs up.
+# The elbows stay outboard, with 26 degrees of J4 travel toward full flexion from home.
 _ARM_HOME_DEG = {
-    "left": (-3.8, 60.0, -38.5, -108.3, -0.5, -72.2, 17.8),
-    "right": (3.8, -60.0, 38.5, 108.3, 0.5, 72.2, -47.8),
+    "left": (0.2, 63.0, -35.9, -93.9, 7.0, -58.3, 13.1),
+    "right": (-0.2, -63.0, 35.9, 93.9, -7.0, 58.3, -43.1),
 }
 _HAND_SUFFIXES = (
     "1_thumb_CMC_FE",
@@ -123,7 +123,12 @@ def _make_arm(side: str) -> ArticulationCfg:
                 joint_names_expr=list(_ARM_JOINTS),
                 stiffness=800.0,
                 damping=55.0,
-                effort_limit_sim=20.0,
+                # Give the load-bearing axes more drive headroom without making the wrist stiffer.
+                effort_limit_sim={
+                    "iiwa14_joint_[1-3]": 60.0,
+                    "iiwa14_joint_4": 45.0,
+                    "iiwa14_joint_[5-7]": 20.0,
+                },
                 velocity_limit_sim=10.0,
             ),
             "hand": ImplicitActuatorCfg(
