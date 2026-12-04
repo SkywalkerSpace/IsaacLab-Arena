@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-export TSAK_NAME=sharpa_iiwa14_two_arm_lift_tray
+export TASK_NAME=sharpa_iiwa14_two_arm_lift_tray
 export LANGUAGE_INSTRUCTION="put the two objects in the tray and then lift the tray"
 
 

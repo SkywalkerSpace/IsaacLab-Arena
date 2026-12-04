@@ -251,7 +251,7 @@ def main() -> None:
         add_policy_cli_args(parser, policy_cls)
         args, overrides = parser.parse_known_args()
         assert_hydra_overrides(overrides, parser)
-        assert args.example_environment is not None, "Pass the task name before its environment flags, e.g. ${TSAK_NAME}"
+        assert args.example_environment is not None, "Pass the task name before its environment flags, e.g. ${TASK_NAME}"
         assert args.example_environment == dataset.environment_name, (
             f"Task {args.example_environment!r} does not match HDF5 task {dataset.environment_name!r}"
         )

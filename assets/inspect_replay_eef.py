@@ -6,7 +6,7 @@
 """
 Inspect EEF fields in the first two demos of a replay HDF5 file.
 
-python3 assets/inspect_replay_eef.py "datasets/${TSAK_NAME}_recorded_${NUM_RECORDED_DEMOS}_replay.hdf5"
+python3 assets/inspect_replay_eef.py "datasets/${TASK_NAME}_recorded_${NUM_RECORDED_DEMOS}_replay.hdf5"
 """
 
 import argparse
