@@ -95,7 +95,8 @@ case "${1:-help}" in
     run_arena "$LAB_ROOT/scripts/imitation_learning/isaaclab_mimic/generate_dataset.py" \
       --device cpu --viz none --mimic --num_envs "${MIMIC_NUM_ENVS:-1}" --generation_num_trials "$GENERATED_COUNT" \
       --input_file "$ANNOTATED" --output_file "$GENERATED" \
-      "${REGISTER[@]}" "${POSE_ENV_ARGS[@]}" --randomization_seed "$SEED"
+      --external_callback isaaclab_arena.environments.isaaclab_interop.mimic_generation_registration_callback \
+      --task "$TASK" "${POSE_ENV_ARGS[@]}" --randomization_seed "$SEED"
     ;;
   replay-generated) replay "$GENERATED" "$GENERATED_REPLAY" ;;
   convert)

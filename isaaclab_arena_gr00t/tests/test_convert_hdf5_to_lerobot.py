@@ -122,7 +122,7 @@ def test_sharpa_joint_dataset_requires_all_four_cameras(tmp_path, monkeypatch):
     assert video == json.loads(Path(config.modality_template_path).read_text())["video"]
 
 
-def test_sharpa_pose_conversion_and_mimic_boundaries(tmp_path, monkeypatch):
+def test_sharpa_pose_conversion_and_validation(tmp_path, monkeypatch):
     monkeypatch.chdir(TestConstants.repo_root)
     config_path = Path("isaaclab_arena_gr00t/lerobot/config/sharpa_iiwa14_config.yaml")
     config_values = yaml.safe_load(config_path.read_text())
@@ -149,9 +149,6 @@ def test_sharpa_pose_conversion_and_mimic_boundaries(tmp_path, monkeypatch):
             if name.endswith("palm_pose"):
                 state[:, 6] = 1
             episode[f"obs/{name}"] = state
-        terms = episode.create_group("obs/datagen_info/subtask_term_signals")
-        for name, first_true in (("obj0_lifted", 1), ("obj1_lifted", 2), ("objects_placed", 4)):
-            terms[name] = np.arange(count) >= first_true
 
         config = Gr00tDatasetConfig(**(config_values | {"data_root": tmp_path, "hdf5_name": hdf5_path.name}))
         assert validate_sharpa_annotations(demos) == 1
@@ -167,9 +164,7 @@ def test_sharpa_pose_conversion_and_mimic_boundaries(tmp_path, monkeypatch):
         episode["actions"][0, 7] = 1
         with pytest.raises(ValueError, match="legacy raw XR"):
             convert_trajectory_to_df(episode, 0, 0, config)
-        episode["actions"][0, 7] = 2
-        terms["objects_placed"][:] = np.arange(count) >= 2
-        with pytest.raises(ValueError, match="precede placement"):
+        with pytest.raises(ValueError, match=r"demo_0: .*legacy raw XR"):
             validate_sharpa_annotations(demos)
 
 

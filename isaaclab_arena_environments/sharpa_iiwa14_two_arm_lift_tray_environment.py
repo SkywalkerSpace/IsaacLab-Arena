@@ -102,7 +102,7 @@ def _configure_lift_tray(env_cfg: IsaacLabArenaManagerBasedRLEnvCfg) -> IsaacLab
 
 @register_environment
 class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14TwoArmLiftTrayEnvironmentCfg]):
-    """Put both objects into the tray and lift it using the two independent arms."""
+    """Put both objects into the tray using the two independent arms."""
 
     name = "sharpa_iiwa14_two_arm_lift_tray"
     _legacy_argparse_cfg_type = SharpaIiwa14TwoArmLiftTrayEnvironmentCfg
@@ -110,14 +110,14 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
     def build(self, cfg: SharpaIiwa14TwoArmLiftTrayEnvironmentCfg) -> IsaacLabArenaEnvironment:
         import isaaclab.envs.mdp as mdp
         import isaaclab.sim as sim_utils
-        import isaaclab.utils.math as pose_utils
-        from isaaclab.envs.mimic_env_cfg import (
-            MimicEnvCfg,
-            SubTaskConfig,
-            SubTaskConstraintConfig,
-            SubTaskConstraintCoordinationScheme,
-            SubTaskConstraintType,
-        )
+        # import isaaclab.utils.math as pose_utils  # Used by the disabled tray-lift stage.
+        from isaaclab.envs.mimic_env_cfg import MimicEnvCfg, SubTaskConfig
+
+        # from isaaclab.envs.mimic_env_cfg import (
+        #     SubTaskConstraintConfig,
+        #     SubTaskConstraintCoordinationScheme,
+        #     SubTaskConstraintType,
+        # )
         from isaaclab.managers import EventTermCfg, ObservationGroupCfg, ObservationTermCfg, SceneEntityCfg
         from isaaclab.managers import TerminationTermCfg as DoneTerm
         from isaaclab.scene import InteractiveSceneCfg
@@ -237,7 +237,8 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
         class LiftTraySubtaskTermsCfg(ObservationGroupCfg):
             obj0_lifted = pickup_obs("obj0")
             obj1_lifted = pickup_obs("obj1")
-            objects_placed = ObservationTermCfg(func=_objects_in_pot, params=containment_params)
+            # Only needed to split placement from the disabled tray-lift stage.
+            # objects_placed = ObservationTermCfg(func=_objects_in_pot, params=containment_params)
             concatenate_terms = False
             enable_corruption = False
 
@@ -385,16 +386,23 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
             def get_mimic_env_cfg(self, arm_mode: ArmMode):
                 if arm_mode != ArmMode.DUAL_ARM or not pose_control:
                     raise ValueError("Sharpa lift-tray Mimic requires two arms and --control_mode pose.")
-                # The pinned Mimic TRANSFORM generator calls this helper, missing from some Lab versions.
-                if not hasattr(pose_utils, "get_delta_object_pose"):
-                    pose_utils.get_delta_object_pose = lambda cur_obj_pose, src_obj_pose: pose_utils.pose_in_A_to_pose_in_B(
-                        pose_in_A=pose_utils.pose_inv(src_obj_pose), pose_A_in_B=cur_obj_pose
-                    )
+                # Compatibility helper for the disabled tray-lift TRANSFORM constraint.
+                # if not hasattr(pose_utils, "get_delta_object_pose"):
+                #     pose_utils.get_delta_object_pose = lambda cur_obj_pose, src_obj_pose: pose_utils.pose_in_A_to_pose_in_B(
+                #         pose_in_A=pose_utils.pose_inv(src_obj_pose), pose_A_in_B=cur_obj_pose
+                #     )
                 mimic = MimicEnvCfg()
                 mimic.datagen_config.name = "sharpa_iiwa14_two_arm_lift_tray_D0"
                 for key, value in MIMIC_DATAGEN_CONFIG_DEFAULTS.items():
                     setattr(mimic.datagen_config, key, value)
                 for side, obj in (("left", "obj0"), ("right", "obj1")):
+                    subtasks = (
+                        (obj, f"{obj}_lifted", 0),
+                        ("pot", None, 3),  # Placement is now the final segment and runs to the end of the demo.
+                        # To re-enable tray lifting, replace the line above with these two stages:
+                        # ("pot", "objects_placed", 3),
+                        # ("pot", None, 3),
+                    )
                     mimic.subtask_configs[side] = [
                         SubTaskConfig(
                             object_ref=ref,
@@ -407,16 +415,17 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
                             num_fixed_steps=0,
                             apply_noise_during_interpolation=False,
                         )
-                        for ref, signal, steps in ((obj, f"{obj}_lifted", 0), ("pot", "objects_placed", 3), ("pot", None, 3))
+                        for ref, signal, steps in subtasks
                     ]
-                mimic.task_constraint_configs = [
-                    SubTaskConstraintConfig(
-                        eef_subtask_constraint_tuple=[("left", 2), ("right", 2)],
-                        constraint_type=SubTaskConstraintType.COORDINATION,
-                        coordination_scheme=SubTaskConstraintCoordinationScheme.TRANSFORM,
-                        coordination_synchronize_start=True,
-                    )
-                ]
+                # Synchronize the disabled tray-lift stage across both arms.
+                # mimic.task_constraint_configs = [
+                #     SubTaskConstraintConfig(
+                #         eef_subtask_constraint_tuple=[("left", 2), ("right", 2)],
+                #         constraint_type=SubTaskConstraintType.COORDINATION,
+                #         coordination_scheme=SubTaskConstraintCoordinationScheme.TRANSFORM,
+                #         coordination_synchronize_start=True,
+                #     )
+                # ]
                 return mimic
 
         embodiment = self.asset_registry.get_asset_by_name(cfg.embodiment)(
@@ -447,7 +456,8 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
         task = TwoArmLiftTrayTask(object=pot, episode_length_s=cfg.episode_length_s)
         task.task_description = (
             "Independently pick up and place obj0 with the left hand and obj1 with the right hand into the pot, "
-            "in either order or simultaneously, then lift the pot with both hands."
+            "in either order or simultaneously."
+            # " Then lift the pot with both hands."
         )
         task.scene_config = InteractiveSceneCfg(num_envs=1, env_spacing=2.5, replicate_physics=True)
         task.events_cfg = LiftTrayEventsCfg()

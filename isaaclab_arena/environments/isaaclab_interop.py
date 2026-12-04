@@ -145,6 +145,33 @@ def environment_registration_callback() -> list[str]:
     return remaining_args
 
 
+def mimic_generation_registration_callback() -> list[str]:
+    """Register an Arena task and preflight its source demos before Mimic generation."""
+    import gymnasium as gym
+    import h5py
+
+    from isaaclab_arena.environments.mimic_dataset import validate_mimic_annotations
+
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--task", required=True)
+    parser.add_argument("--input_file", required=True)
+    parser.add_argument("--use_skillgen", action="store_true")
+    args, _ = parser.parse_known_args()
+    remaining_args = environment_registration_callback()
+    cfg = gym.spec(args.task).kwargs["env_cfg_entry_point"]
+    if not hasattr(cfg, "subtask_configs"):
+        raise ValueError(f"Task {args.task!r} has no Mimic configuration. Pass --mimic to enable it.")
+    if args.use_skillgen or cfg.datagen_config.use_skillgen:
+        # SkillGen uses explicit start signals; leave that validation to Isaac Lab.
+        return remaining_args
+    with h5py.File(args.input_file, "r") as dataset:
+        if "data" not in dataset:
+            raise ValueError(f"No data group in Mimic source dataset: {args.input_file}")
+        count = validate_mimic_annotations(dataset["data"], cfg)
+    print(f"Validated Mimic subtask boundaries for {count} demos of {args.task}.")
+    return remaining_args
+
+
 def _purge_leaked_isaaclab_assets_presets() -> None:
     """Drop the ``isaaclab_assets`` modules that Kit imported while starting the SimulationApp.
 
