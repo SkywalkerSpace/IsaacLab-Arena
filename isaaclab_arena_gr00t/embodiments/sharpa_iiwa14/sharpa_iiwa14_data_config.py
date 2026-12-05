@@ -21,7 +21,8 @@ sharpa_iiwa14_config = {
         modality_keys=_KEYS,
         action_configs=[
             ActionConfig(
-                rep=ActionRepresentation.RELATIVE if key in _ARM_KEYS else ActionRepresentation.ABSOLUTE,
+                # rep=ActionRepresentation.RELATIVE if key in _ARM_KEYS else ActionRepresentation.ABSOLUTE,
+                rep=ActionRepresentation.RELATIVE,
                 type=ActionType.NON_EEF,
                 format=ActionFormat.DEFAULT,
             )

@@ -256,7 +256,7 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
                 mode="reset",
                 params={
                     "pose_range": (
-                        {"x": (-0.05, 0.05), "y": (-0.05, 0.05), "yaw": (-1.57079, 1.57079)}
+                        {"x": (-0.05, 0.05), "y": (0.0, 0.05), "yaw": (-1.57079, 1.57079)}
                         if cfg.randomize_object_poses
                         else {}
                     ),
