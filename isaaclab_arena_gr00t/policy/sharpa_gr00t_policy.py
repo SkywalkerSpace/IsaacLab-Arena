@@ -15,7 +15,13 @@ from isaaclab_arena.utils.sharpa_iiwa14_schema import (
     JOINT_ACTION_TERMS,
     JOINT_FEATURE_GROUPS,
     LANGUAGE_KEY,
+    SIDES,
 )
+
+_JOINT_TERM_WIDTHS = {
+    term: JOINT_FEATURE_GROUPS[f"{side}_arm_joints"] + JOINT_FEATURE_GROUPS[f"{side}_hand_joints"]
+    for side, term in zip(SIDES, JOINT_ACTION_TERMS, strict=True)
+}
 
 
 @dataclass
@@ -99,12 +105,15 @@ class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
     def get_action(self, env, observation) -> torch.Tensor:
         base = env.unwrapped
         manager = base.action_manager
-        if (
-            base.num_envs != 1
-            or tuple(manager.active_terms) != JOINT_ACTION_TERMS
-            or manager.total_action_dim != sum(JOINT_FEATURE_GROUPS.values())
-        ):
-            raise ValueError("Sharpa rollout requires --num_envs 1 and --control_mode joint.")
+        action_terms = {name: manager.get_term(name).action_dim for name in manager.active_terms}
+        expected_dim = sum(_JOINT_TERM_WIDTHS.values())
+        if base.num_envs != 1 or action_terms != _JOINT_TERM_WIDTHS or manager.total_action_dim != expected_dim:
+            raise ValueError(
+                "Sharpa rollout requires --num_envs 1 and --control_mode joint without OpenXR; "
+                f"got num_envs={base.num_envs}, action_terms={action_terms}, "
+                f"total_action_dim={manager.total_action_dim}; "
+                f"expected action_terms={_JOINT_TERM_WIDTHS}, total_action_dim={expected_dim}."
+            )
         if self.action_chunk_transform is not None:
             raise ValueError("Use --no-action_smoothing; Sharpa does not apply action chunk transforms.")
         if self._chunk is None or self._index >= self._chunk.shape[1]:
@@ -112,7 +121,12 @@ class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
             self._index = 0
         action = self._chunk[:, self._index]
         self._index += 1
-        return action
+        if tuple(action_terms) == JOINT_ACTION_TERMS:
+            return action
+        # The model emits canonical left/right blocks; Isaac Lab consumes manager order.
+        blocks = action.split(tuple(_JOINT_TERM_WIDTHS.values()), dim=-1)
+        by_term = dict(zip(JOINT_ACTION_TERMS, blocks, strict=True))
+        return torch.cat([by_term[name] for name in action_terms], dim=-1)
 
     def _predict(self, observation, device) -> torch.Tensor:
         if self._client is None or self.task_description is None:

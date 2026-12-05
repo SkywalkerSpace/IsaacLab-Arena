@@ -391,9 +391,8 @@ def main():
                 print(f"[Rank {local_rank}/{world_size}] Metrics: {metrics_to_plain_python_types(metrics)}")
         finally:
             try:
-                # Explicitly clean up the remote client/server rather than relying on a destructor.
-                if policy.is_remote:
-                    policy.shutdown_remote(kill_server=args_cli.remote_kill_on_exit)
+                # Release client-side resources without stopping the separately managed server.
+                policy.close()
             finally:
                 env.close()
 

@@ -304,8 +304,8 @@ def main() -> None:
                 print(f"Metrics: {metrics_to_plain_python_types(metrics)}")
         finally:
             try:
-                if policy is not None and policy.is_remote:
-                    policy.shutdown_remote(kill_server=args.remote_kill_on_exit)
+                if policy is not None:
+                    policy.close()
             finally:
                 env.close()
         report_path = build_report(str(output_dir))

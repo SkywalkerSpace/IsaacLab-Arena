@@ -18,15 +18,22 @@ Verifies:
 
 from __future__ import annotations
 
+import argparse
 import numpy as np
 import sys
 import torch
 from types import ModuleType
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
 from isaaclab_arena.assets.registries import PolicyRegistry
+from isaaclab_arena.evaluation.policy_runner_cli import (
+    add_policy_cli_args,
+    add_policy_runner_arguments,
+    build_policy_from_cli,
+)
 from isaaclab_arena.policy import action_scheduling
 from isaaclab_arena_gr00t.policy import gr00t_remote_closedloop_policy as gr00t_policy
 from isaaclab_arena_gr00t.tests.utils.constants import TestConstants as Gr00tTestConstants
@@ -204,6 +211,36 @@ def test_action_response_is_translated_to_correct_tensor_shape(
     # the full horizon is returned; pin both dims explicitly.
     assert action.shape == (NUM_ENVS, ACTION_HORIZON, EXPECTED_ACTION_DIM)
     assert action.device.type == "cpu"
+
+
+def test_gr1_policy_runner_accepts_yaml_and_closes_client(monkeypatch, fake_client_factory):
+    monkeypatch.chdir(Gr00tTestConstants.repo_root)
+    clients = fake_client_factory()
+    policy_type = gr00t_policy.Gr00tRemoteClosedloopPolicy
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--num_envs", type=int, default=1)  # Normally supplied by the Isaac Lab parser.
+    add_policy_runner_arguments(parser)
+    add_policy_cli_args(parser, policy_type)
+    args = parser.parse_args(
+        [
+            "--policy_config_yaml_path",
+            "isaaclab_arena_gr00t/policy/config/gr1_two_arm_relative_config.yaml",
+            "--policy_device",
+            "cpu",
+            "--no-finger_action_smoothing",
+        ]
+    )
+    policy = build_policy_from_cli(policy_type, args)
+    (client,) = clients
+    client.socket = Mock()
+    client.context = Mock()
+    try:
+        assert policy.policy_config.embodiment_tag == "GR1"
+        assert not args.finger_action_smoothing
+    finally:
+        policy.close()
+    client.socket.close.assert_called_once_with(linger=0)
+    client.context.term.assert_called_once_with()
 
 
 def test_reset_propagates_to_client(policy_config_yaml, fake_client_factory):
