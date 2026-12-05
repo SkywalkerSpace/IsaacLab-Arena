@@ -49,16 +49,30 @@ class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
         self._chunk = None
         self._index = 0
         expected = {
-            "video": list(CAMERA_VIDEO_KEYS.values()),
             "state": list(JOINT_FEATURE_GROUPS),
             "action": list(JOINT_FEATURE_GROUPS),
             "language": [LANGUAGE_KEY],
         }
         try:
             actual = self._client.get_modality_config()
+            video_keys = list(actual["video"].modality_keys) if "video" in actual else []
+            camera_by_video_key = {key: name for name, key in CAMERA_VIDEO_KEYS.items()}
+            four_view_keys = list(camera_by_video_key)
+            legacy_keys = [CAMERA_VIDEO_KEYS["front_cam"]]
+            # Preserve the checkpoint's video order, but only accept known Sharpa layouts.
+            if sorted(video_keys) != sorted(four_view_keys) and video_keys != legacy_keys:
+                raise ValueError(
+                    f"Wrong checkpoint modality for 'video'; server returned {video_keys}, "
+                    f"expected {four_view_keys} or legacy {legacy_keys}. Check the checkpoint served on "
+                    f"{config.remote_host}:{config.remote_port}."
+                )
+            self._video_cameras = {key: camera_by_video_key[key] for key in video_keys}
             for group, keys in expected.items():
-                if group not in actual or list(actual[group].modality_keys) != keys:
-                    raise ValueError(f"Wrong checkpoint modality for {group!r}; expected {keys}.")
+                actual_keys = list(actual[group].modality_keys) if group in actual else []
+                if actual_keys != keys:
+                    raise ValueError(
+                        f"Wrong checkpoint modality for {group!r}; server returned {actual_keys}, expected {keys}."
+                    )
         except BaseException:
             self.close()
             raise
@@ -105,10 +119,10 @@ class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
             raise RuntimeError("The Sharpa policy must be connected and have a task instruction before inference.")
         video = {}
         camera_obs = observation.get("camera_obs", {})
-        for camera_name, video_key in CAMERA_VIDEO_KEYS.items():
+        for video_key, camera_name in self._video_cameras.items():
             obs_key = f"{camera_name}_rgb"
             if obs_key not in camera_obs:
-                raise ValueError(f"Missing camera observation {obs_key!r}; enable all four Sharpa cameras.")
+                raise ValueError(f"Missing camera observation {obs_key!r} for checkpoint video key {video_key!r}.")
             rgb = camera_obs[obs_key][..., :3].detach().cpu().numpy()
             if rgb.shape != (1, 512, 512, 3) or rgb.dtype != np.uint8:
                 raise ValueError(f"Expected a uint8 (1, 512, 512, 3) {obs_key}, got {rgb.shape}/{rgb.dtype}.")

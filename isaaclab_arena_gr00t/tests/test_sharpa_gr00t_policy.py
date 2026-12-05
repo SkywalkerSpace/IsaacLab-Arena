@@ -18,9 +18,13 @@ from isaaclab_arena_gr00t.policy.sharpa_gr00t_policy import SharpaGr00tPolicy, S
 pytestmark = pytest.mark.gr00t_policy
 
 
-def test_sharpa_policy_sends_four_ordered_video_views(monkeypatch):
+@pytest.mark.parametrize(
+    "video_keys",
+    [list(CAMERA_VIDEO_KEYS.values()), list(reversed(CAMERA_VIDEO_KEYS.values())), ["front_view"]],
+    ids=["four-views", "reordered-views", "legacy-front-view"],
+)
+def test_sharpa_policy_sends_checkpoint_video_views(monkeypatch, video_keys):
     client = Mock()
-    video_keys = list(CAMERA_VIDEO_KEYS.values())
     modalities = {
         "video": SimpleNamespace(modality_keys=video_keys),
         "state": SimpleNamespace(modality_keys=list(JOINT_FEATURE_GROUPS)),
@@ -41,23 +45,27 @@ def test_sharpa_policy_sends_four_ordered_video_views(monkeypatch):
     obs = {
         "camera_obs": {
             f"{name}_rgb": torch.full((1, 512, 512, 3), index, dtype=torch.uint8)
-            for index, name in enumerate(CAMERA_VIDEO_KEYS)
+            for index, (name, key) in enumerate(CAMERA_VIDEO_KEYS.items())
+            if key in video_keys
         },
         "policy": {key: torch.zeros((1, width)) for key, width in JOINT_FEATURE_GROUPS.items()},
     }
     assert policy._predict(obs, "cpu").shape == (1, 16, sum(JOINT_FEATURE_GROUPS.values()))
     video = client.get_action.call_args.args[0]["video"]
     assert list(video) == video_keys
-    for index, frames in enumerate(video.values()):
-        assert frames.shape == (1, 1, 512, 512, 3)
-        assert frames.dtype == np.uint8
-        assert (frames == index).all()
+    for index, key in enumerate(CAMERA_VIDEO_KEYS.values()):
+        if key in video:
+            frames = video[key]
+            assert frames.shape == (1, 1, 512, 512, 3)
+            assert frames.dtype == np.uint8
+            assert (frames == index).all()
 
-    del obs["camera_obs"]["left_wrist_cam_rgb"]
-    with pytest.raises(ValueError, match="left_wrist_cam_rgb"):
+    missing_camera = "front_cam_rgb" if video_keys == ["front_view"] else "left_wrist_cam_rgb"
+    del obs["camera_obs"][missing_camera]
+    with pytest.raises(ValueError, match=missing_camera):
         policy._predict(obs, "cpu")
     assert client.get_action.call_count == 1
 
-    modalities["video"].modality_keys = ["front_view"]
-    with pytest.raises(ValueError, match="Wrong checkpoint modality for 'video'"):
+    modalities["video"].modality_keys = ["ego_view", "front_view"]
+    with pytest.raises(ValueError, match=r"server returned \['ego_view', 'front_view'\]"):
         SharpaGr00tPolicy(config)

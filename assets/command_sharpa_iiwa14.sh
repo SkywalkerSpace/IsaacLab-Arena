@@ -18,10 +18,10 @@ usage() {
     '        train, open-loop, serve, evaluate' \
     'Start with 3 demos; keep DATA_SOURCE=recorded to train on the validated recording baseline.' \
     'Set DATA_SOURCE=generated for convert/train/evaluation of the Mimic-generated dataset.' \
-    'Replay and convert again for four-camera training; old single-camera checkpoints are incompatible.' \
+    'Replay and convert again for four-camera training. Evaluation also supports legacy front-view joint checkpoints.' \
     'Arena: ARENA_PYTHON (default python), optional LAB_ROOT, CLOUDXR_ENV (default cloudxrjs).' \
     'GR00T: optional GROOT_ROOT, BASE_MODEL, MODEL_DIR, CHECKPOINT, CUDA_VISIBLE_DEVICES.' \
-    'Run serve in a separate shell before evaluate, with the same CHECKPOINT and PORT.'
+    'Run serve in a separate shell before evaluate. Set CHECKPOINT on serve and use the same PORT in both shells.'
 }
 
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
