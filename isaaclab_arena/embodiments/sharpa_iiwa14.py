@@ -12,8 +12,8 @@ import isaaclab.envs.mdp as mdp
 import isaaclab.sim as sim_utils
 import torch
 from isaaclab.actuators import ImplicitActuatorCfg
-from isaaclab.envs.mdp.actions import JointPositionAction
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
+from isaaclab.envs.mdp.actions import JointPositionAction
 from isaaclab.managers import ObservationGroupCfg, ObservationTermCfg, SceneEntityCfg
 from isaaclab.sim.utils import clone
 from isaaclab.utils import configclass
@@ -89,8 +89,6 @@ def _spawn_arm(prim_path: str, cfg: sim_utils.UsdFileCfg, translation=None, orie
     )
     assert palm is not None, f"Missing Sharpa palm rigid body under {prim_path}"
     stage = arm.GetStage()
-    # The collision meshes are instance proxies; make only the hand subtree editable.
-    sim_utils.make_uninstanceable(palm.GetPath(), stage=stage)
     material_path = f"{prim_path}/HandGripMaterial"
     material = sim_utils.RigidBodyMaterialCfg(
         static_friction=2.0,
@@ -99,40 +97,56 @@ def _spawn_arm(prim_path: str, cfg: sim_utils.UsdFileCfg, translation=None, orie
         friction_combine_mode="max",
     )
     sim_utils.spawn_rigid_body_material(material_path, material)
-    sim_utils.bind_physics_material(palm.GetPath(), material_path, stage=stage)
+    # IIWA fingers are nested under the palm; Panda fingers are palm siblings.
+    side = palm.GetName().removesuffix("_hand_C_MC")
+    for link in palm.GetParent().GetChildren():
+        if link.GetName().startswith(f"{side}_") and link.HasAPI(UsdPhysics.RigidBodyAPI):
+            # The collision meshes can be instance proxies; only edit hand subtrees.
+            sim_utils.make_uninstanceable(link.GetPath(), stage=stage)
+            sim_utils.bind_physics_material(link.GetPath(), material_path, stage=stage)
     return arm
 
 
-def _make_arm(side: str) -> ArticulationCfg:
-    arm_home = dict(zip(_ARM_JOINTS, map(math.radians, _ARM_HOME_DEG[side])))
-    half_yaw = math.radians(_BASE_YAW_DEG[side]) / 2
+def _make_arm(
+    side: str,
+    *,
+    usd_path: Path | None = None,
+    arm_joints: tuple[str, ...] = _ARM_JOINTS,
+    home_deg: tuple[float, ...] | None = None,
+    base_yaw_deg: float | None = None,
+    stand_y: float = _STAND_Y,
+    effort_limits: dict[str, float] | None = None,
+    velocity_limits: float | dict[str, float] = 10.0,
+) -> ArticulationCfg:
+    arm_home = dict(zip(arm_joints, map(math.radians, _ARM_HOME_DEG[side] if home_deg is None else home_deg)))
+    half_yaw = math.radians(_BASE_YAW_DEG[side] if base_yaw_deg is None else base_yaw_deg) / 2
     return ArticulationCfg(
         prim_path=f"{{ENV_REGEX_NS}}/{side.title()}Arm",
         spawn=sim_utils.UsdFileCfg(
             func=_spawn_arm,
-            usd_path=str(_ASSET_DIR / _USD_NAMES[side]),
+            usd_path=str(_ASSET_DIR / _USD_NAMES[side] if usd_path is None else usd_path),
             scale=(_ARM_SCALE,) * 3,
             fix_root_link=True,
             articulation_props=[PhysxArticulationCfg(enabled_self_collisions=False)],
         ),
         init_state=ArticulationCfg.InitialStateCfg(
-            pos=(_MOUNT_X[side], _STAND_Y, STAND_HEIGHT),
+            pos=(_MOUNT_X[side], stand_y, STAND_HEIGHT),
             rot=(0.0, 0.0, math.sin(half_yaw), math.cos(half_yaw)),  # XYZW
             joint_pos=arm_home | dict.fromkeys(_hand_joints(side), 0.0),
             joint_vel={".*": 0.0},
         ),
         actuators={
             "arm": ImplicitActuatorCfg(
-                joint_names_expr=list(_ARM_JOINTS),
+                joint_names_expr=list(arm_joints),
                 stiffness=800.0,
                 damping=55.0,
-                # Give the load-bearing axes more drive headroom without making the wrist stiffer.
-                effort_limit_sim={
-                    "iiwa14_joint_[1-3]": 60.0,
-                    "iiwa14_joint_4": 45.0,
-                    "iiwa14_joint_[5-7]": 35.0,
-                },
-                velocity_limit_sim=10.0,
+                # Give the load-bearing IIWA axes more drive headroom without making the wrist stiffer.
+                effort_limit_sim=(
+                    {"iiwa14_joint_[1-3]": 60.0, "iiwa14_joint_4": 45.0, "iiwa14_joint_[5-7]": 35.0}
+                    if effort_limits is None
+                    else effort_limits
+                ),
+                velocity_limit_sim=velocity_limits,
             ),
             "hand": ImplicitActuatorCfg(
                 joint_names_expr=_hand_joints(side),
@@ -150,7 +164,8 @@ class SharpaJointPositionAction(JointPositionAction):
 
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
-        self._arm_ids, _ = self._asset.find_joints(list(_ARM_JOINTS), preserve_order=True)
+        # Joint actions list the seven arm joints before the tracked fingers.
+        self._arm_ids = self._joint_ids[: len(_ARM_JOINTS)]
         self._arm_columns = torch.tensor(self._arm_ids, dtype=torch.long, device=self.device)
         self._gravity = self.processed_actions.new_zeros((self.num_envs, len(self._arm_ids)))
         arm_limits = self._asset.data.soft_joint_pos_limits.torch[:, self._arm_ids]
@@ -179,10 +194,10 @@ def _tracked_finger_joints(side: str) -> list[str]:
     return [f"{side}_{suffix}" for suffix in TRACKED_FINGER_JOINT_SUFFIXES]
 
 
-def _joint_action(side: str) -> SharpaJointPositionActionCfg:
+def _joint_action(side: str, arm_joints: tuple[str, ...] = _ARM_JOINTS) -> SharpaJointPositionActionCfg:
     return SharpaJointPositionActionCfg(
         asset_name=f"{side}_arm",
-        joint_names=[*_ARM_JOINTS, *_tracked_finger_joints(side)],
+        joint_names=[*arm_joints, *_tracked_finger_joints(side)],
         preserve_order=True,
         scale=1.0,
         use_default_offset=False,
@@ -238,12 +253,23 @@ class SharpaIiwa14(EmbodimentBase):
 
     name = "sharpa_iiwa14"
     default_arm_mode = ArmMode.DUAL_ARM
+    arm_joint_names = _ARM_JOINTS
+    scene_cfg_type = SharpaIiwa14SceneCfg
+    stand_y = _STAND_Y
 
     def __init__(self, enable_cameras: bool = False, enable_openxr: bool = False, enable_pose_control: bool = False):
         super().__init__(enable_cameras=enable_cameras)
-        self.scene_config = SharpaIiwa14SceneCfg()
-        self.action_config = SharpaIiwa14JointActionsCfg()
-        self.observation_config = SharpaIiwa14ObservationsCfg()
+        self.scene_config = self.scene_cfg_type()
+        self.action_config = SharpaIiwa14JointActionsCfg(
+            left_joint_pos=_joint_action("left", self.arm_joint_names),
+            right_joint_pos=_joint_action("right", self.arm_joint_names),
+        )
+        self.observation_config = SharpaIiwa14ObservationsCfg(
+            policy=SharpaIiwa14PolicyCfg(
+                left_arm_joints=_joint_observation("left", list(self.arm_joint_names)),
+                right_arm_joints=_joint_observation("right", list(self.arm_joint_names)),
+            ),
+        )
         self.enable_openxr = enable_openxr
         self.enable_pose_control = enable_pose_control or enable_openxr
         if self.enable_pose_control:
@@ -252,7 +278,7 @@ class SharpaIiwa14(EmbodimentBase):
             from isaaclab_teleop import XrCfg
 
             # Place the XR user's initial position at the shared stand, facing the table along +Y.
-            self.xr = XrCfg(anchor_pos=(0.0, _STAND_Y, 0.0))
+            self.xr = XrCfg(anchor_pos=(0.0, self.stand_y, 0.0))
 
     def _configure_pose_control(self) -> None:
         from isaaclab_arena.embodiments.sharpa_iiwa14_mimic import SharpaIiwa14MimicEnv
@@ -263,7 +289,7 @@ class SharpaIiwa14(EmbodimentBase):
             workspace_x = -0.25 if side == "left" else 0.25
             return SharpaIiwa14XrActionCfg(
                 asset_name=f"{side}_arm",
-                arm_joints=list(_ARM_JOINTS),
+                arm_joints=list(self.arm_joint_names),
                 finger_joints=_tracked_finger_joints(side),
                 palm_body=f"{side}_hand_C_MC",
                 # Env-local bounds cover the tray and this arm's pickup slot on the 1 m table.

@@ -8,12 +8,13 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 from isaaclab_arena.assets.register import register_environment
 from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentCfg, ArenaEnvironmentFactory
 
 if TYPE_CHECKING:
+    from isaaclab_arena.assets.registries import AssetRegistry, DeviceRegistry
     from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
     from isaaclab_arena.environments.isaaclab_arena_manager_based_env_cfg import IsaacLabArenaManagerBasedRLEnvCfg
 
@@ -29,9 +30,12 @@ OBJ0_SCALE = (1.0, 1.0, 1.0)
 OBJ1_SCALE = (1.0, 1.0, 1.0)
 POT_SCALE = (1.5, 1.5, 1.0)
 
+
 @dataclass
 class SharpaIiwa14TwoArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
     """Configure the lift-tray task for the fixed-base dual Sharpa IIWA14 embodiment."""
+
+    _required_embodiment: ClassVar[str] = "sharpa_iiwa14"
 
     embodiment: str = "sharpa_iiwa14"
     teleop_device: str | None = None
@@ -57,12 +61,12 @@ class SharpaIiwa14TwoArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
     pot_reference_offset: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])
 
     def __post_init__(self) -> None:
-        if self.embodiment != "sharpa_iiwa14":
-            raise ValueError(f"This task requires the 'sharpa_iiwa14' embodiment; got {self.embodiment!r}.")
+        if self.embodiment != self._required_embodiment:
+            raise ValueError(f"This task requires the {self._required_embodiment!r} embodiment; got {self.embodiment!r}.")
         if self.teleop_device not in (None, "openxr"):
-            raise ValueError("Sharpa IIWA14 supports only 'openxr' for teleoperation.")
+            raise ValueError("Sharpa lift-tray supports only 'openxr' for teleoperation.")
         if self.control_mode not in ("joint", "pose"):
-            raise ValueError("Sharpa IIWA14 control_mode must be 'joint' or 'pose'.")
+            raise ValueError("Sharpa lift-tray control_mode must be 'joint' or 'pose'.")
         assert self.randomization_seed is None or (
             isinstance(self.randomization_seed, int) and 0 <= self.randomization_seed < 2**63
         ), "randomization_seed must be None or an integer in [0, 2**63)"
@@ -100,12 +104,18 @@ def _configure_lift_tray(env_cfg: IsaacLabArenaManagerBasedRLEnvCfg) -> IsaacLab
     return set_control_rate_50hz(env_cfg)
 
 
-@register_environment
-class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14TwoArmLiftTrayEnvironmentCfg]):
-    """Put both objects into the tray using the two independent arms."""
+class _TwoArmLiftTrayBuilder:
+    name: str
+    asset_registry: AssetRegistry
+    device_registry: DeviceRegistry
 
-    name = "sharpa_iiwa14_two_arm_lift_tray"
-    _legacy_argparse_cfg_type = SharpaIiwa14TwoArmLiftTrayEnvironmentCfg
+    @staticmethod
+    def _palm_prim_path(side: str) -> str:
+        link_path = "/".join(f"iiwa14_link_{index}" for index in range(8))
+        return (
+            f"{{ENV_REGEX_NS}}/{side.title()}Arm/Geometry/{link_path}/iiwa14_link_ee/"
+            f"sharpa_mount/{side}_hand_C_MC"
+        )
 
     def build(self, cfg: SharpaIiwa14TwoArmLiftTrayEnvironmentCfg) -> IsaacLabArenaEnvironment:
         import isaaclab.envs.mdp as mdp
@@ -293,18 +303,13 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
             enable_corruption = False
 
         def wrist_camera(side: str) -> CameraCfg:
-            # The palm rigid body is nested in the imported USD, under the arm's kinematic chain.
-            link_path = "/".join(f"iiwa14_link_{index}" for index in range(8))
             # Aim the ROS optical axis (+Z) 55 degrees toward -X to frame the palm and fingers.
             half_tilt = math.radians(55.0) / 2
             s, c = math.sin(half_tilt), math.cos(half_tilt)
             # Keep the same optical direction on both sides, with a 180-degree roll on the right.
             rotation_xyzw = (0.0, -s, 0.0, c) if side == "left" else (-s, 0.0, c, 0.0)
             return CameraCfg(
-                prim_path=(
-                    f"{{ENV_REGEX_NS}}/{side.title()}Arm/Geometry/{link_path}/iiwa14_link_ee/"
-                    f"sharpa_mount/{side}_hand_C_MC/{side.title()}WristCam"
-                ),
+                prim_path=f"{self._palm_prim_path(side)}/{side.title()}WristCam",
                 height=512,
                 width=512,
                 data_types=["rgb"],
@@ -392,7 +397,7 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
                 #         pose_in_A=pose_utils.pose_inv(src_obj_pose), pose_A_in_B=cur_obj_pose
                 #     )
                 mimic = MimicEnvCfg()
-                mimic.datagen_config.name = "sharpa_iiwa14_two_arm_lift_tray_D0"
+                mimic.datagen_config.name = f"{self.name}_D0"
                 for key, value in MIMIC_DATAGEN_CONFIG_DEFAULTS.items():
                     setattr(mimic.datagen_config, key, value)
                 for side, obj in (("left", "obj0"), ("right", "obj1")):
@@ -469,3 +474,13 @@ class SharpaIiwa14TwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaIiwa14
             teleop_device=teleop_device,
             env_cfg_callback=_configure_lift_tray,
         )
+
+
+@register_environment
+class SharpaIiwa14TwoArmLiftTrayEnvironment(
+    _TwoArmLiftTrayBuilder, ArenaEnvironmentFactory[SharpaIiwa14TwoArmLiftTrayEnvironmentCfg]
+):
+    """Put both objects into the tray using the two independent IIWA14 arms."""
+
+    name = "sharpa_iiwa14_two_arm_lift_tray"
+    _legacy_argparse_cfg_type = SharpaIiwa14TwoArmLiftTrayEnvironmentCfg

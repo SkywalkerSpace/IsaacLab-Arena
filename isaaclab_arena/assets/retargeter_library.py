@@ -66,10 +66,17 @@ class SharpaIiwa14OpenXRRetargeter(RetargetterBase):
 
         def build():
             if not getattr(embodiment, "enable_openxr", False):
-                raise ValueError("Sharpa IIWA14 must be created with enable_openxr=True for the XR action layout.")
+                raise ValueError("The Sharpa embodiment must be created with enable_openxr=True for the XR action layout.")
             return build_sharpa_openxr_pipeline()
 
         return build
+
+
+@register_retargeter
+class SharpaPandaOpenXRRetargeter(SharpaIiwa14OpenXRRetargeter):
+    """Reuse the same dual-hand OpenXR pipeline for Panda arms with Sharpa hands."""
+
+    embodiment = "sharpa_panda"
 
 
 @register_retargeter

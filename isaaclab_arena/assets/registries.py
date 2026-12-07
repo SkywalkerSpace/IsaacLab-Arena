@@ -379,6 +379,7 @@ def ensure_assets_registered():
         import isaaclab_arena.assets.simready_object_library  # noqa: F401
         import isaaclab_arena.embodiments  # noqa: F401
         import isaaclab_arena.embodiments.sharpa_iiwa14  # noqa: F401
+        import isaaclab_arena.embodiments.sharpa_panda  # noqa: F401
         import isaaclab_arena.policy  # noqa: F401
         import isaaclab_arena.relations.relations  # noqa: F401
         import isaaclab_arena.tasks.task_library  # noqa: F401
