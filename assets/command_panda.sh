@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 
+export TASK_NAME=sharpa_panda_two_arm_lift_tray
+export LANGUAGE_INSTRUCTION="put the two objects in the tray and then lift the tray"
+
+
 # Sharpa lift-tray workflow. Run each stage separately in the appropriate Linux runtime.
 # Defaults are deliberately small. Set dataset counts, DATA_SOURCE and MODEL_DIR consistently between shells.
 set -euo pipefail
