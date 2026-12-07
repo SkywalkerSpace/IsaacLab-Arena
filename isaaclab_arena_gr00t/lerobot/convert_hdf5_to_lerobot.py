@@ -19,7 +19,12 @@ from typing import Any
 import imageio.v2 as imageio
 import pandas as pd
 
-from isaaclab_arena.utils.sharpa_iiwa14_schema import feature_names, joint_feature_names
+from isaaclab_arena.utils.sharpa_iiwa14_schema import (
+    ARM_JOINT_NAMES,
+    PANDA_ARM_JOINT_NAMES,
+    feature_names,
+    joint_feature_names,
+)
 from isaaclab_arena_gr00t.lerobot.config.dataset_config import Gr00tDatasetConfig
 from isaaclab_arena_gr00t.lerobot.sharpa_dataset import extract_sharpa_features, extract_sharpa_joint_features
 from isaaclab_arena_gr00t.utils.image_conversion import resize_frames_with_padding
@@ -244,7 +249,8 @@ def get_feature_info(
     if config.feature_layout == "sharpa_pose_v1":
         feature_labels = feature_names()
     elif config.feature_layout == "sharpa_joint_v1":
-        feature_labels = joint_feature_names()
+        arm_joint_names = PANDA_ARM_JOINT_NAMES if config.robot_type == "sharpa_panda" else ARM_JOINT_NAMES
+        feature_labels = joint_feature_names(arm_joint_names)
     else:
         policy_joints_config = load_robot_joints_config_from_yaml(config.policy_joints_config_path)
         feature_labels = [name for group in policy_joints_config.values() for name in group]

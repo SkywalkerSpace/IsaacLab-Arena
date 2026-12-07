@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
 
-export TASK_NAME=sharpa_iiwa14_two_arm_lift_tray
-export LANGUAGE_INSTRUCTION="put the two objects in the tray and then lift the tray"
-
-
-# Sharpa IIWA14 lift-tray workflow. Run each stage separately in the appropriate Linux runtime.
+# Sharpa lift-tray workflow. Run each stage separately in the appropriate Linux runtime.
 # Defaults are deliberately small. Set dataset counts, DATA_SOURCE and MODEL_DIR consistently between shells.
 set -euo pipefail
 
@@ -16,6 +12,7 @@ usage() {
     'Usage: bash assets/command_sharpa_iiwa14.sh STAGE' \
     'Stages: record, replay-recorded, annotate, generate, replay-generated, convert,' \
     '        train, open-loop, serve, evaluate' \
+    'Default: Panda + Sharpa. Set TASK_NAME=sharpa_iiwa14_two_arm_lift_tray to use IIWA14.' \
     'Start with 3 demos; keep DATA_SOURCE=recorded to train on the validated recording baseline.' \
     'Set DATA_SOURCE=generated for convert/train/evaluation of the Mimic-generated dataset.' \
     'Replay and convert again for four-camera training. Evaluation also supports legacy front-view joint checkpoints.' \
@@ -30,8 +27,13 @@ require_new() { [[ ! -e "$1" ]] || fail "Output already exists: $1"; }
 run_arena() { "${ARENA_PYTHON:-python}" "$@"; }
 run_gr00t() { (cd "$GROOT_ROOT" && uv run python "$@"); }
 
-TASK=sharpa_iiwa14_two_arm_lift_tray
-INSTRUCTION=${LANGUAGE_INSTRUCTION:-'Place both objects in the tray, then lift the tray with both hands.'}
+TASK=${TASK_NAME:-panda_two_arm_lift_tray}
+case "$TASK" in
+  panda_two_arm_lift_tray) EMBODIMENT=sharpa_panda ;;
+  sharpa_iiwa14_two_arm_lift_tray) EMBODIMENT=sharpa_iiwa14 ;;
+  *) fail "Unsupported TASK_NAME: $TASK" ;;
+esac
+INSTRUCTION=${LANGUAGE_INSTRUCTION:-'Place both objects in the tray.'}
 LAB_ROOT=${LAB_ROOT:-"$ROOT/submodules/IsaacLab"}
 GROOT_ROOT=${GROOT_ROOT:-"$ROOT/submodules/Isaac-GR00T"}
 RECORDED_COUNT=${RECORDED_COUNT:-3}
@@ -56,10 +58,10 @@ DATASET="$ROOT/${INPUT_REPLAY%.hdf5}/lerobot_joint_v1"
 MODEL_DIR=${MODEL_DIR:-"$ROOT/models/${TASK}_${DATA_SOURCE}_joint_v1_4cam_${RECORDED_COUNT}_${GENERATED_COUNT}"}
 BASE_MODEL=${BASE_MODEL:-nvidia/GR00T-N1.6-3B}
 CHECKPOINT=${CHECKPOINT:-"$MODEL_DIR/checkpoint-${MAX_STEPS:-100}"}
-MODALITY="$ROOT/isaaclab_arena_gr00t/embodiments/sharpa_iiwa14/sharpa_iiwa14_data_config.py"
+MODALITY="$ROOT/isaaclab_arena_gr00t/embodiments/$EMBODIMENT/${EMBODIMENT}_data_config.py"
 CONVERTER=isaaclab_arena_gr00t/lerobot/convert_hdf5_to_lerobot.py
-DATASET_CFG=isaaclab_arena_gr00t/lerobot/config/sharpa_iiwa14_config.yaml
-ENV_ARGS=(--embodiment sharpa_iiwa14 --episode_length_s "$EPISODE_LENGTH_S")
+DATASET_CFG="isaaclab_arena_gr00t/lerobot/config/${EMBODIMENT}_config.yaml"
+ENV_ARGS=(--embodiment "$EMBODIMENT" --episode_length_s "$EPISODE_LENGTH_S")
 POSE_ENV_ARGS=("${ENV_ARGS[@]}" --control_mode pose)
 REGISTER=(--external_callback isaaclab_arena.environments.isaaclab_interop.environment_registration_callback --task "$TASK")
 

@@ -25,6 +25,7 @@ TRACKED_FINGER_JOINT_SUFFIXES = (
 )
 SIDES = ("left", "right")
 ARM_JOINT_NAMES = tuple(f"iiwa14_joint_{i}" for i in range(1, 8))
+PANDA_ARM_JOINT_NAMES = tuple(f"panda_joint{i}" for i in range(1, 8))
 JOINT_FEATURE_GROUPS = {
     "left_arm_joints": len(ARM_JOINT_NAMES),
     "left_hand_joints": len(TRACKED_FINGER_JOINT_SUFFIXES),
@@ -65,5 +66,5 @@ def feature_names() -> list[str]:
     return names
 
 
-def joint_feature_names() -> list[str]:
-    return [f"{side}_{name}" for side in SIDES for name in (*ARM_JOINT_NAMES, *TRACKED_FINGER_JOINT_SUFFIXES)]
+def joint_feature_names(arm_joint_names: tuple[str, ...] = ARM_JOINT_NAMES) -> list[str]:
+    return [f"{side}_{name}" for side in SIDES for name in (*arm_joint_names, *TRACKED_FINGER_JOINT_SUFFIXES)]

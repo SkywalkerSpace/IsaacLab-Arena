@@ -20,6 +20,7 @@ from isaaclab_arena_gr00t.lerobot.convert_hdf5_to_lerobot import (
     convert_hdf5_to_lerobot,
     convert_trajectory_to_df,
     generate_modality,
+    get_feature_info,
 )
 from isaaclab_arena_gr00t.lerobot.sharpa_dataset import validate_sharpa_annotations
 from isaaclab_arena_gr00t.tests.utils.constants import TestConstants
@@ -168,9 +169,14 @@ def test_sharpa_pose_conversion_and_validation(tmp_path, monkeypatch):
             validate_sharpa_annotations(demos)
 
 
-def test_sharpa_joint_conversion_uses_processed_targets_and_preserves_order(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "robot_type,joint_prefix", [("sharpa_iiwa14", "iiwa14_joint_"), ("sharpa_panda", "panda_joint")]
+)
+def test_sharpa_joint_conversion_uses_processed_targets_and_preserves_order(
+    tmp_path, monkeypatch, robot_type, joint_prefix
+):
     monkeypatch.chdir(TestConstants.repo_root)
-    config_path = Path("isaaclab_arena_gr00t/lerobot/config/sharpa_iiwa14_config.yaml")
+    config_path = Path(f"isaaclab_arena_gr00t/lerobot/config/{robot_type}_config.yaml")
     config_values = yaml.safe_load(config_path.read_text())
     hdf5_path = tmp_path / "sharpa_replay.hdf5"
     count = 3
@@ -195,6 +201,11 @@ def test_sharpa_joint_conversion_uses_processed_targets_and_preserves_order(tmp_
         assert result["length"] == count
         np.testing.assert_array_equal(np.stack(result["data"]["action"]), targets)
         np.testing.assert_array_equal(np.stack(result["data"]["observation.state"]), measured)
+        features = get_feature_info(result["data"], {}, config)
+        for feature in ("action", "observation.state"):
+            names = features[feature]["names"]
+            assert names[:7] == [f"left_{joint_prefix}{i}" for i in range(1, 8)]
+            assert names[23:30] == [f"right_{joint_prefix}{i}" for i in range(1, 8)]
 
         del episode["obs/right_hand_joints"]
         with pytest.raises(ValueError, match="replay the source demos"):
