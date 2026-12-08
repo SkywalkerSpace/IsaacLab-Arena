@@ -24,6 +24,11 @@ def _test_panda_lift_tray(simulation_app, control_mode):
     arena = PandaTwoArmLiftTrayEnvironment().build(
         PandaTwoArmLiftTrayEnvironmentCfg(control_mode=control_mode, randomize_object_poses=False)
     )
+    scene_cfg = arena.embodiment.scene_config
+    assert scene_cfg.stand.init_state.pos[1] == arena.embodiment.stand_y
+    assert scene_cfg.left_arm.init_state.pos[1] == scene_cfg.stand.init_state.pos[1]
+    assert scene_cfg.right_arm.init_state.pos[1] == scene_cfg.stand.init_state.pos[1]
+
     env = ArenaEnvBuilder(arena, ArenaEnvBuilderCfg(device="cpu", solve_relations=False)).make_registered()
     try:
         env.reset()

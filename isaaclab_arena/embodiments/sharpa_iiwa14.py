@@ -211,19 +211,23 @@ def _joint_observation(side: str, joint_names: list[str]) -> ObservationTermCfg:
     )
 
 
-@configclass
-class SharpaIiwa14SceneCfg:
-    left_arm = _make_arm("left")
-    right_arm = _make_arm("right")
-    stand = AssetBaseCfg(
+def _make_stand(stand_y: float) -> AssetBaseCfg:
+    return AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/SharpaStand",
         spawn=sim_utils.CuboidCfg(
             size=(0.90, 0.30, STAND_HEIGHT),
             collision_props=sim_utils.CollisionPropertiesCfg(),
             visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.22, 0.25, 0.30)),
         ),
-        init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, _STAND_Y, STAND_HEIGHT / 2)),
+        init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, stand_y, STAND_HEIGHT / 2)),
     )
+
+
+@configclass
+class SharpaIiwa14SceneCfg:
+    left_arm = _make_arm("left")
+    right_arm = _make_arm("right")
+    stand = _make_stand(_STAND_Y)
 
 
 @configclass

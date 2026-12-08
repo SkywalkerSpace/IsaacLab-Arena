@@ -9,7 +9,7 @@ from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.utils import configclass
 
 from isaaclab_arena.assets.register import register_asset
-from isaaclab_arena.embodiments.sharpa_iiwa14 import STAND_HEIGHT, SharpaIiwa14, SharpaIiwa14SceneCfg, _make_arm
+from isaaclab_arena.embodiments.sharpa_iiwa14 import SharpaIiwa14, SharpaIiwa14SceneCfg, _make_arm, _make_stand
 from isaaclab_arena.utils.sharpa_iiwa14_schema import PANDA_ARM_JOINT_NAMES
 
 _PANDA_USD_DIR = Path(__file__).resolve().parents[2] / "assets" / "usd" / "franka_panda"
@@ -38,11 +38,9 @@ def _make_panda_arm(side: str) -> ArticulationCfg:
 
 @configclass
 class SharpaPandaSceneCfg(SharpaIiwa14SceneCfg):
-    left_arm = _make_panda_arm("left")
-    right_arm = _make_panda_arm("right")
-    stand = SharpaIiwa14SceneCfg.stand.replace(
-        init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, _PANDA_STAND_Y, STAND_HEIGHT / 2))
-    )
+    left_arm: ArticulationCfg = _make_panda_arm("left")
+    right_arm: ArticulationCfg = _make_panda_arm("right")
+    stand: AssetBaseCfg = _make_stand(_PANDA_STAND_Y)
 
 
 @register_asset
