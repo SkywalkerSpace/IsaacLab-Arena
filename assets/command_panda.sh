@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-export TASK_NAME=sharpa_panda_two_arm_lift_tray
+export TASK_NAME=panda_two_arm_lift_tray
 export LANGUAGE_INSTRUCTION="put the two objects in the tray and then lift the tray"
 
 
@@ -13,7 +13,7 @@ cd "$ROOT"
 
 usage() {
   printf '%s\n' \
-    'Usage: bash assets/command_sharpa_iiwa14.sh STAGE' \
+    'Usage: bash assets/command_panda.sh STAGE' \
     'Stages: record, replay-recorded, annotate, generate, replay-generated, convert,' \
     '        train, open-loop, serve, evaluate' \
     'Default: Panda + Sharpa. Set TASK_NAME=sharpa_iiwa14_two_arm_lift_tray to use IIWA14.' \
@@ -37,7 +37,7 @@ case "$TASK" in
   sharpa_iiwa14_two_arm_lift_tray) EMBODIMENT=sharpa_iiwa14 ;;
   *) fail "Unsupported TASK_NAME: $TASK" ;;
 esac
-INSTRUCTION=${LANGUAGE_INSTRUCTION:-'Place both objects in the tray.'}
+INSTRUCTION=${LANGUAGE_INSTRUCTION:-'put the two objects in the tray and then lift the tray'}
 LAB_ROOT=${LAB_ROOT:-"$ROOT/submodules/IsaacLab"}
 GROOT_ROOT=${GROOT_ROOT:-"$ROOT/submodules/Isaac-GR00T"}
 RECORDED_COUNT=${RECORDED_COUNT:-3}
