@@ -152,7 +152,7 @@ class Gr00tDatasetConfig:
     def __post_init__(self):
 
         self.hdf5_file_path = self.data_root / self.hdf5_name
-        output_name = "lerobot_joint_v1" if self.feature_layout == "sharpa_joint_v1" else "lerobot"
+        output_name = "lerobot"
         self.lerobot_data_dir = (
             Path(self.output_dir)
             if self.output_dir is not None

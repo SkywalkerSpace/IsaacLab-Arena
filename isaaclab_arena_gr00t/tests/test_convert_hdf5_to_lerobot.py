@@ -188,7 +188,7 @@ def test_sharpa_joint_conversion_uses_processed_targets_and_preserves_order(
         episode["actions"] = np.zeros((count, 50), dtype=np.float32)
         episode["processed_actions"] = targets
         config = Gr00tDatasetConfig(**(config_values | {"data_root": tmp_path, "hdf5_name": hdf5_path.name}))
-        assert config.lerobot_data_dir.name == "lerobot_joint_v1"
+        assert config.lerobot_data_dir.name == "lerobot"
         modality = generate_modality(config)
         offset = 0
         for name, size in JOINT_FEATURE_GROUPS.items():

@@ -31,7 +31,7 @@ def _make_panda_arm(side: str) -> ArticulationCfg:
         home_deg=_PANDA_HOME_DEG[side],
         base_yaw_deg=_PANDA_BASE_YAW_DEG[side],
         stand_y=_PANDA_STAND_Y,
-        effort_limits={"panda_joint[1-4]": 87.0, "panda_joint[5-7]": 12.0},
+        effort_limits={"panda_joint[1-4]": 87.0, "panda_joint[5-7]": 50.0},
         velocity_limits={"panda_joint[1-4]": 2.175, "panda_joint[5-7]": 2.61},
     )
 
