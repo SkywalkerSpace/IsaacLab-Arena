@@ -96,6 +96,7 @@ def _preposition(env, first_action, steps: int, is_running) -> None:
         return
     command = first_action.clone().reshape(len(SIDES), HAND_ACTION_DIM)
     command[:, FINGERS_VALID] = MOVE_ARM + MOVE_FINGERS
+    start_xyz = {side: env.obs_buf["policy"][f"{side}_palm_pose"][0, :3].clone() for side in SIDES}
     for _ in range(steps):
         if not is_running():
             raise RuntimeError("Simulation stopped during prepositioning")
@@ -108,7 +109,14 @@ def _preposition(env, first_action, steps: int, is_running) -> None:
         quat = torch.nn.functional.normalize(palm[3:POSE_DIM], dim=0)
         target_quat = torch.nn.functional.normalize(target[3:POSE_DIM], dim=0)
         angle_deg = math.degrees(2 * math.acos(min(1.0, abs(torch.dot(quat, target_quat).item()))))
-        print(f"{side} preposition residual: {pos_mm:.1f} mm, {angle_deg:.1f} deg")
+        requested_mm = 1000 * torch.linalg.vector_norm(target[:3] - start_xyz[side]).item()
+        moved_mm = 1000 * torch.linalg.vector_norm(palm[:3] - start_xyz[side]).item()
+        print(
+            f"{side} preposition: palm moved {moved_mm:.1f} mm (requested {requested_mm:.1f} mm), "
+            f"residual {pos_mm:.1f} mm, {angle_deg:.1f} deg"
+        )
+        if steps >= 25 and requested_mm > 20.0 and moved_mm < 1.0:
+            raise RuntimeError(f"{side} Panda arm did not move during prepositioning; no replay was recorded.")
         if pos_mm > 10.0 or angle_deg > 10.0:
             print(f"[WARNING] {side} palm is still away from the source start pose; replaying for diagnosis.")
 

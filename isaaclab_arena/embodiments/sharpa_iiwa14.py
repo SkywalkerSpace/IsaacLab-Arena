@@ -23,7 +23,7 @@ from isaaclab_arena.assets.register import register_asset
 from isaaclab_arena.embodiments.common.arm_mode import ArmMode
 from isaaclab_arena.embodiments.embodiment_base import EmbodimentBase
 from isaaclab_arena.utils.physics_backend import PhysicsBackend
-from isaaclab_arena.utils.sharpa_iiwa14_schema import ARM_JOINT_NAMES, TRACKED_FINGER_JOINT_SUFFIXES
+from isaaclab_arena.utils.sharpa_iiwa14_schema import ARM_JOINT_NAMES, PANDA_ARM_JOINT_NAMES, TRACKED_FINGER_JOINT_SUFFIXES
 
 _ASSET_DIR = Path(__file__).resolve().parents[2] / "assets" / "usd"
 _USD_NAMES = {
@@ -32,6 +32,8 @@ _USD_NAMES = {
 }
 STAND_HEIGHT = 1.00
 _ARM_SCALE = 1.0
+_ARM_STIFFNESS = 800.0
+_ARM_DAMPING = 55.0
 # Set the mounts back from the table so J4 can retract farther before reaching its limit.
 _STAND_Y = -0.37
 _MOUNT_X = {"left": -0.25, "right": 0.25}
@@ -73,12 +75,31 @@ def _hand_joints(side: str) -> list[str]:
     return [f"{side}_{suffix}" for suffix in _HAND_SUFFIXES]
 
 
+def _ensure_panda_arm_drives(arm) -> None:
+    """Author angular drives on imported Panda axes before PhysX builds its articulation."""
+    from pxr import Usd, UsdPhysics
+
+    for prim in Usd.PrimRange(arm):
+        if prim.GetName() not in PANDA_ARM_JOINT_NAMES or not prim.IsA(UsdPhysics.RevoluteJoint):
+            continue
+        if prim.HasAPI(UsdPhysics.DriveAPI, "angular"):
+            continue
+        # The imported arm joints lack DriveAPI, unlike the Sharpa finger joints.
+        # Author nonzero gains in USD's per-degree units; Arena configures the
+        # final gains and limits through the implicit actuator at runtime.
+        drive = UsdPhysics.DriveAPI.Apply(prim, "angular")
+        drive.CreateTypeAttr("force")
+        drive.CreateStiffnessAttr(math.radians(_ARM_STIFFNESS))
+        drive.CreateDampingAttr(math.radians(_ARM_DAMPING))
+
+
 @clone
 def _spawn_arm(prim_path: str, cfg: sim_utils.UsdFileCfg, translation=None, orientation=None, **kwargs):
-    """Apply grip material to the hand subtree before cloning the arm."""
+    """Configure the arm drives and hand material before cloning the articulation."""
     from pxr import Usd, UsdPhysics
 
     arm = sim_utils.spawn_from_usd(prim_path, cfg, translation=translation, orientation=orientation, **kwargs)
+    _ensure_panda_arm_drives(arm)
     palm = next(
         (
             prim
@@ -138,8 +159,8 @@ def _make_arm(
         actuators={
             "arm": ImplicitActuatorCfg(
                 joint_names_expr=list(arm_joints),
-                stiffness=800.0,
-                damping=55.0,
+                stiffness=_ARM_STIFFNESS,
+                damping=_ARM_DAMPING,
                 # Give the load-bearing IIWA axes more drive headroom without making the wrist stiffer.
                 effort_limit_sim=(
                     {"iiwa14_joint_[1-3]": 60.0, "iiwa14_joint_4": 45.0, "iiwa14_joint_[5-7]": 35.0}
