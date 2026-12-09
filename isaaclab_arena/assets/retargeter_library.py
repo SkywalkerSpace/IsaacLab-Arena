@@ -54,15 +54,13 @@ class GR1T2PinkIsaacTeleopRetargeter(RetargetterBase):
         return lambda: _build_gr1t2_pickplace_pipeline()[0]
 
 
-@register_retargeter
-class SharpaIiwa14OpenXRRetargeter(RetargetterBase):
-    """Dual-hand OpenXR pipeline for the Sharpa IIWA14 articulation pair."""
+class _SharpaOpenXRRetargeter(RetargetterBase):
+    """Dual-hand OpenXR pipeline for arms equipped with Sharpa hands."""
 
     device = "openxr"
-    embodiment = "sharpa_iiwa14"
 
     def get_pipeline_builder(self, embodiment: object) -> Callable:
-        from isaaclab_arena.embodiments.sharpa_iiwa14_xr_input import build_sharpa_openxr_pipeline
+        from isaaclab_arena.embodiments.sharpa_xr_input import build_sharpa_openxr_pipeline
 
         def build():
             if not getattr(embodiment, "enable_openxr", False):
@@ -73,8 +71,15 @@ class SharpaIiwa14OpenXRRetargeter(RetargetterBase):
 
 
 @register_retargeter
-class SharpaPandaOpenXRRetargeter(SharpaIiwa14OpenXRRetargeter):
-    """Reuse the same dual-hand OpenXR pipeline for Panda arms with Sharpa hands."""
+class SharpaIiwa14OpenXRRetargeter(_SharpaOpenXRRetargeter):
+    """Retarget OpenXR input for IIWA14 arms with Sharpa hands."""
+
+    embodiment = "sharpa_iiwa14"
+
+
+@register_retargeter
+class SharpaPandaOpenXRRetargeter(_SharpaOpenXRRetargeter):
+    """Retarget OpenXR input for Panda arms with Sharpa hands."""
 
     embodiment = "sharpa_panda"
 

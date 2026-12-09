@@ -15,8 +15,8 @@ def _test_sharpa_xr_tracking(simulation_app):
     from pxr import Usd, UsdPhysics, UsdShade
 
     from isaaclab_arena.assets.registries import DeviceRegistry
-    from isaaclab_arena.embodiments.sharpa_iiwa14_xr_action import _recover_position_at_joint_limits
-    from isaaclab_arena.embodiments.sharpa_iiwa14_xr_input import (
+    from isaaclab_arena.embodiments.sharpa_xr_action import _recover_position_at_joint_limits
+    from isaaclab_arena.embodiments.sharpa_xr_input import (
         FINGER_BENDS,
         FINGERS_VALID,
         HAND_ACTION_DIM,
@@ -25,7 +25,7 @@ def _test_sharpa_xr_tracking(simulation_app):
     )
     from isaaclab_arena.environments.arena_env_builder import ArenaEnvBuilder
     from isaaclab_arena.environments.arena_env_builder_cfg import ArenaEnvBuilderCfg
-    from isaaclab_arena.utils.sharpa_iiwa14_schema import JOINT_ACTION_TERMS, JOINT_FEATURE_GROUPS
+    from isaaclab_arena.utils.sharpa_schema import JOINT_ACTION_TERMS, JOINT_FEATURE_GROUPS
     from isaaclab_arena_environments.sharpa_iiwa14_two_arm_lift_tray_environment import (
         SharpaIiwa14TwoArmLiftTrayEnvironment,
         SharpaIiwa14TwoArmLiftTrayEnvironmentCfg,

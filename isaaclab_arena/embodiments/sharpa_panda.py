@@ -9,8 +9,8 @@ from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.utils import configclass
 
 from isaaclab_arena.assets.register import register_asset
-from isaaclab_arena.embodiments.sharpa_iiwa14 import SharpaIiwa14, SharpaIiwa14SceneCfg, _make_arm, _make_stand
-from isaaclab_arena.utils.sharpa_iiwa14_schema import PANDA_ARM_JOINT_NAMES
+from isaaclab_arena.embodiments.sharpa_dual_arm import SharpaDualArm, _make_arm, _make_stand
+from isaaclab_arena.utils.sharpa_schema import PANDA_ARM_JOINT_NAMES
 
 _PANDA_USD_DIR = Path(__file__).resolve().parents[2] / "assets" / "usd" / "franka_panda"
 # Move the shorter Panda arms closer to the pickup slots without moving the table.
@@ -37,14 +37,14 @@ def _make_panda_arm(side: str) -> ArticulationCfg:
 
 
 @configclass
-class SharpaPandaSceneCfg(SharpaIiwa14SceneCfg):
+class SharpaPandaSceneCfg:
     left_arm: ArticulationCfg = _make_panda_arm("left")
     right_arm: ArticulationCfg = _make_panda_arm("right")
     stand: AssetBaseCfg = _make_stand(_PANDA_STAND_Y)
 
 
 @register_asset
-class SharpaPanda(SharpaIiwa14):
+class SharpaPanda(SharpaDualArm):
     """Two fixed-base Franka Panda arms carrying the native Sharpa hands."""
 
     name = "sharpa_panda"

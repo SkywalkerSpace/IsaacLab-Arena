@@ -25,7 +25,7 @@ import h5py
 import numpy as np
 
 from assets.replay_record_demos import ReplayDatasetWriter, _camera_observation_names, _record_episode, _snapshot
-from isaaclab_arena.utils.sharpa_iiwa14_schema import (
+from isaaclab_arena.utils.sharpa_schema import (
     COMMAND_MODE,
     FINGERS_VALID,
     HAND_ACTION_DIM,

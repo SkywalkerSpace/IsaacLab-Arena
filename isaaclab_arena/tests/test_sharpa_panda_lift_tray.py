@@ -15,10 +15,10 @@ def _test_panda_lift_tray(simulation_app, control_mode, use_training_start_pose)
     import torch
     from pxr import UsdPhysics
 
-    from isaaclab_arena.embodiments.sharpa_iiwa14_mimic import pack_command
+    from isaaclab_arena.embodiments.sharpa_mimic import pack_command
     from isaaclab_arena.environments.arena_env_builder import ArenaEnvBuilder
     from isaaclab_arena.environments.arena_env_builder_cfg import ArenaEnvBuilderCfg
-    from isaaclab_arena.utils.sharpa_iiwa14_schema import TRACKED_FINGER_JOINT_SUFFIXES
+    from isaaclab_arena.utils.sharpa_schema import TRACKED_FINGER_JOINT_SUFFIXES
 
     from isaaclab_arena_environments.panda_two_arm_lift_tray_environment import (
         PandaTwoArmLiftTrayEnvironment,

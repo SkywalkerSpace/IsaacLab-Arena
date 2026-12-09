@@ -13,7 +13,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from isaaclab_arena.utils.sharpa_iiwa14_schema import CAMERA_VIDEO_KEYS, FEATURE_GROUPS, JOINT_FEATURE_GROUPS
+from isaaclab_arena.utils.sharpa_schema import CAMERA_VIDEO_KEYS, FEATURE_GROUPS, JOINT_FEATURE_GROUPS
 from isaaclab_arena_gr00t.lerobot.config.dataset_config import Gr00tDatasetConfig
 from isaaclab_arena_gr00t.lerobot.convert_hdf5_to_lerobot import (
     _resolve_video_pairs,

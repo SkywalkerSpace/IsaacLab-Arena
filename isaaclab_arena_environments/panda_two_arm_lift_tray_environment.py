@@ -10,12 +10,9 @@ from typing import TYPE_CHECKING, ClassVar
 
 from isaaclab_arena.assets.register import register_environment
 from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentFactory
-from isaaclab_arena.utils.sharpa_iiwa14_schema import PANDA_ARM_JOINT_NAMES
+from isaaclab_arena.utils.sharpa_schema import PANDA_ARM_JOINT_NAMES
 
-from isaaclab_arena_environments.sharpa_iiwa14_two_arm_lift_tray_environment import (
-    _TwoArmLiftTrayBuilder,
-    SharpaIiwa14TwoArmLiftTrayEnvironmentCfg,
-)
+from isaaclab_arena_environments._two_arm_lift_tray import TwoArmLiftTrayBuilder, TwoArmLiftTrayEnvironmentCfg
 
 if TYPE_CHECKING:
     from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
@@ -30,7 +27,7 @@ _TRAINING_START_ARM_RAD = {
 
 
 @dataclass
-class PandaTwoArmLiftTrayEnvironmentCfg(SharpaIiwa14TwoArmLiftTrayEnvironmentCfg):
+class PandaTwoArmLiftTrayEnvironmentCfg(TwoArmLiftTrayEnvironmentCfg):
     """Configure lift-tray for two fixed-base Franka Panda arms with Sharpa hands."""
 
     _required_embodiment: ClassVar[str] = "sharpa_panda"
@@ -38,9 +35,7 @@ class PandaTwoArmLiftTrayEnvironmentCfg(SharpaIiwa14TwoArmLiftTrayEnvironmentCfg
 
 
 @register_environment
-class PandaTwoArmLiftTrayEnvironment(
-    _TwoArmLiftTrayBuilder, ArenaEnvironmentFactory[PandaTwoArmLiftTrayEnvironmentCfg]
-):
+class PandaTwoArmLiftTrayEnvironment(TwoArmLiftTrayBuilder, ArenaEnvironmentFactory[PandaTwoArmLiftTrayEnvironmentCfg]):
     """Put both objects into the tray using the two independent Panda arms."""
 
     name = "panda_two_arm_lift_tray"

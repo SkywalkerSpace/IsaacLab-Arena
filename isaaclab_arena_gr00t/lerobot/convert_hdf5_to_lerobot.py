@@ -19,7 +19,7 @@ from typing import Any
 import imageio.v2 as imageio
 import pandas as pd
 
-from isaaclab_arena.utils.sharpa_iiwa14_schema import (
+from isaaclab_arena.utils.sharpa_schema import (
     ARM_JOINT_NAMES,
     PANDA_ARM_JOINT_NAMES,
     feature_names,

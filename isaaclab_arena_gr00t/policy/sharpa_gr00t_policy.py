@@ -10,7 +10,7 @@ import torch
 
 from isaaclab_arena.assets.register import register_policy
 from isaaclab_arena.policy.policy_base import PolicyBase, PolicyCfg
-from isaaclab_arena.utils.sharpa_iiwa14_schema import (
+from isaaclab_arena.utils.sharpa_schema import (
     CAMERA_VIDEO_KEYS,
     JOINT_ACTION_TERMS,
     JOINT_FEATURE_GROUPS,

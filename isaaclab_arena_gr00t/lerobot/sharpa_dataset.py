@@ -5,7 +5,7 @@
 
 import numpy as np
 
-from isaaclab_arena.utils.sharpa_iiwa14_schema import (
+from isaaclab_arena.utils.sharpa_schema import (
     COMMAND_MODE,
     FEATURE_GROUPS,
     FINGER_BENDS,

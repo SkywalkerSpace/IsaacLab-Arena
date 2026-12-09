@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import random
+from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any
 
 from isaaclab_arena.utils.singleton import SingletonMeta
@@ -378,11 +379,14 @@ def ensure_assets_registered():
         import isaaclab_arena.assets.retargeter_library  # noqa: F401
         import isaaclab_arena.assets.simready_object_library  # noqa: F401
         import isaaclab_arena.embodiments  # noqa: F401
-        import isaaclab_arena.embodiments.sharpa_iiwa14  # noqa: F401
         import isaaclab_arena.embodiments.sharpa_panda  # noqa: F401
         import isaaclab_arena.policy  # noqa: F401
         import isaaclab_arena.relations.relations  # noqa: F401
         import isaaclab_arena.tasks.task_library  # noqa: F401
+
+        # The legacy IIWA14 embodiment can be removed without affecting Panda registration.
+        if find_spec("isaaclab_arena.embodiments.sharpa_iiwa14") is not None:
+            import isaaclab_arena.embodiments.sharpa_iiwa14  # noqa: F401
 
         _assets_registered = True
     finally:

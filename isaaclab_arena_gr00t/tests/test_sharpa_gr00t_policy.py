@@ -12,7 +12,7 @@ import torch
 
 import pytest
 
-from isaaclab_arena.utils.sharpa_iiwa14_schema import CAMERA_VIDEO_KEYS, JOINT_FEATURE_GROUPS, LANGUAGE_KEY
+from isaaclab_arena.utils.sharpa_schema import CAMERA_VIDEO_KEYS, JOINT_FEATURE_GROUPS, LANGUAGE_KEY
 from isaaclab_arena_gr00t.policy.sharpa_gr00t_policy import SharpaGr00tPolicy, SharpaGr00tPolicyCfg
 
 pytestmark = pytest.mark.gr00t_policy
