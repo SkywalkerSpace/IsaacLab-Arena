@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
 
 # Enable for joint-mode evaluation against the Panda replay checkpoint. Set to False for the original home pose.
-USE_TRAINING_START_POSE = True
+USE_TRAINING_START_POSE = False
 # Pre-action observation.state from the first frame of all 92 Panda replay episodes, in radians (J1–J7).
 _TRAINING_START_ARM_RAD = {
     "left": (0.21778296, 1.39148676, -1.38032401, -2.16381645, -2.89622307, 2.31985879, 0.95676756),
