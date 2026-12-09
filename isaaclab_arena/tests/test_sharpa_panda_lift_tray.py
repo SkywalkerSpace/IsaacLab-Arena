@@ -3,12 +3,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import math
+from unittest.mock import patch
+
 import pytest
 
 from isaaclab_arena.tests.utils.persistent_simulation_app import run_function_with_persistent_simulation_app
 
 
-def _test_panda_lift_tray(simulation_app, control_mode):
+def _test_panda_lift_tray(simulation_app, control_mode, use_training_start_pose):
     import torch
     from pxr import UsdPhysics
 
@@ -22,9 +25,14 @@ def _test_panda_lift_tray(simulation_app, control_mode):
         PandaTwoArmLiftTrayEnvironmentCfg,
     )
 
-    arena = PandaTwoArmLiftTrayEnvironment().build(
-        PandaTwoArmLiftTrayEnvironmentCfg(control_mode=control_mode, randomize_object_poses=False)
-    )
+    with patch(
+        "isaaclab_arena_environments.panda_two_arm_lift_tray_environment.USE_TRAINING_START_POSE",
+        use_training_start_pose,
+    ):
+        arena = PandaTwoArmLiftTrayEnvironment().build(
+            PandaTwoArmLiftTrayEnvironmentCfg(control_mode=control_mode, randomize_object_poses=False)
+        )
+    expected_j4 = -124.0 if use_training_start_pose and control_mode == "joint" else -150.2
     scene_cfg = arena.embodiment.scene_config
     assert scene_cfg.stand.init_state.pos[1] == arena.embodiment.stand_y
     assert scene_cfg.left_arm.init_state.pos[1] == scene_cfg.stand.init_state.pos[1]
@@ -43,6 +51,7 @@ def _test_panda_lift_tray(simulation_app, control_mode):
             expected_joints = arm_names + [f"{side}_{suffix}" for suffix in TRACKED_FINGER_JOINT_SUFFIXES]
             joint_ids, joint_names = arm.find_joints(expected_joints, preserve_order=True)
             assert joint_names == expected_joints
+            assert arm.data.joint_pos.torch[0, joint_ids[3]].item() == pytest.approx(math.radians(expected_j4), abs=0.01)
             palm_id = arm.find_bodies(f"{side}_hand_C_MC")[0][0]
             palm_pos = arm.data.body_link_pos_w.torch[:, palm_id] - scene.env_origins
             arm_samples.append((arm, joint_ids[0], arm.data.joint_pos.torch[:, joint_ids[0]].clone(), palm_id, palm_pos))
@@ -80,6 +89,8 @@ def _test_panda_lift_tray(simulation_app, control_mode):
     return True
 
 
-@pytest.mark.parametrize("control_mode", ["joint", "pose"])
-def test_panda_lift_tray(control_mode):
-    assert run_function_with_persistent_simulation_app(_test_panda_lift_tray, control_mode=control_mode)
+@pytest.mark.parametrize("control_mode,use_training_start_pose", [("joint", True), ("joint", False), ("pose", True)])
+def test_panda_lift_tray(control_mode, use_training_start_pose):
+    assert run_function_with_persistent_simulation_app(
+        _test_panda_lift_tray, control_mode=control_mode, use_training_start_pose=use_training_start_pose
+    )
