@@ -1,3 +1,6 @@
+export TASK_NAME=panda_one_arm_lift_tray
+export LANGUAGE_INSTRUCTION="put the two objects in the tray"
+
 s=assets/command_panda_one_arm.sh
 bash "$s" record
 bash "$s" annotate
@@ -7,6 +10,9 @@ export DATA_SOURCE=generated
 bash "$s" convert
 bash "$s" train
 bash "$s" open-loop
+
+
+# ----- ----- ----- ----- ----- ----- ----- ----- #
 
 
 export TASK_NAME=gr1_two_arm_box_cleanup
