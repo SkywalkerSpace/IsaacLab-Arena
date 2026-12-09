@@ -1,0 +1,90 @@
+# Copyright (c) 2026, The Isaac Lab Arena Project Developers (https://github.com/isaac-sim/IsaacLab-Arena/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Check the Panda SFT processor, Hydra config and RLinf imports before launching Ray."""
+
+import json
+import os
+import sys
+from importlib.metadata import version
+from pathlib import Path
+
+from panda_can_sort_rlinf import ACTION_DIM, CAMERAS, CONVERTER, JOINTS, LANGUAGE_KEY, TASK_ID, register
+
+CONFIG_NAME = "isaaclab_ppo_gr00t_n1d6_panda_can_sort"
+EMBODIMENT_TAG = "new_embodiment"
+
+
+def check_checkpoint(model: Path, processor: Path) -> None:
+    config = json.loads((model / "config.json").read_text())
+    if config.get("model_type") != "Gr00tN1d6" or config["max_action_dim"] < ACTION_DIM:
+        raise ValueError("Expected a GR00T N1.6 checkpoint with room for 23 action channels")
+    if not (any(model.glob("*.safetensors")) or any(model.glob("pytorch_model*.bin"))):
+        raise ValueError(f"No Hugging Face model weights found in {model}")
+    processor_config = json.loads((processor / "processor_config.json").read_text())["processor_kwargs"]
+    modalities = processor_config["modality_configs"][EMBODIMENT_TAG]
+    joints = [key for key, _ in JOINTS]
+    expected_keys = {
+        "video": [key for _, key in CAMERAS],
+        "state": joints,
+        "action": joints,
+        "language": [LANGUAGE_KEY],
+    }
+    for modality, keys in expected_keys.items():
+        if modalities[modality]["modality_keys"] != keys:
+            raise ValueError(f"Panda checkpoint {modality} keys must be {keys}")
+    if modalities["action"]["delta_indices"] != list(range(16)) or config.get("action_horizon") != 16:
+        raise ValueError("Panda checkpoint must predict a native 16-step action horizon")
+    action_configs = modalities["action"]["action_configs"]
+    if len(action_configs) != len(joints) or any(item["rep"] != "relative" for item in action_configs):
+        raise ValueError("Panda checkpoint must use relative joint actions for both joint groups")
+    for name in ("statistics.json", "embodiment_id.json"):
+        content = json.loads((processor / name).read_text())
+        if EMBODIMENT_TAG not in content:
+            raise ValueError(f"Missing {EMBODIMENT_TAG} in {processor / name}")
+
+
+def main() -> None:
+    if sys.platform != "linux" or sys.version_info[:2] != (3, 12):
+        raise RuntimeError("Use the IsaacLab Python 3.12 environment on Linux with an NVIDIA GPU")
+    if version("rlinf") != "0.3.0":
+        raise RuntimeError("This adapter targets the RLinf 0.3.0 release (not IsaacLab's 0.2.0dev2 pin)")
+
+    import torch
+    from hydra import compose, initialize_config_dir
+
+    if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
+        raise RuntimeError("The config requires a CUDA GPU with BF16 support")
+    with initialize_config_dir(config_dir=str(Path(__file__).resolve().parent), version_base="1.1"):
+        cfg = compose(config_name=CONFIG_NAME)
+    check_checkpoint(Path(cfg.actor.model.model_path), Path(cfg.actor.model.processor_path))
+
+    for variable in ("ARENA_RLINF_EVAL_WEIGHTS", "ARENA_RLINF_RESUME_DIR"):
+        value = os.environ.get(variable)
+        if value is not None:
+            path = Path(value)
+            if variable.endswith("WEIGHTS") and not path.is_file():
+                raise ValueError(f"{variable} must point to an RLinf full_weights.pt file")
+            if variable.endswith("DIR") and not (path / "actor").is_dir():
+                raise ValueError(f"{variable} must point to an RLinf global_step_N directory with actor/ inside")
+
+    from rlinf.config import SupportedModel
+    from rlinf.envs.isaaclab import REGISTER_ISAACLAB_ENVS
+    from rlinf.models.embodiment.gr00t.gr00t_n1d6.gr00t_action_model import GR00T_N1_6_ForRLActionPrediction
+    from rlinf.models.embodiment.gr00t.simulation_io import ACTION_CONVERSION_N1D6, OBS_CONVERSION
+
+    SupportedModel(cfg.actor.model.model_type)
+    register()
+    if (
+        TASK_ID not in REGISTER_ISAACLAB_ENVS
+        or CONVERTER not in OBS_CONVERSION
+        or CONVERTER not in ACTION_CONVERSION_N1D6
+    ):
+        raise RuntimeError("Panda RLinf extension failed to register")
+    print(f"Preflight passed: {GR00T_N1_6_ForRLActionPrediction.__name__}, {TASK_ID}, {CONVERTER}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
