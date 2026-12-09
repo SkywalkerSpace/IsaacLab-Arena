@@ -79,9 +79,11 @@ replay() {
 case "$1" in
   record)
     require_new "$RECORDED"
+    # Isaac Lab intersects leftover tokens by value. Keep recorder counts attached so
+    # they cannot match an Arena option's value and leak into Hydra (e.g. episode length 10).
     run_arena "$LAB_ROOT/scripts/tools/record_demos.py" --device cpu --viz kit --xr \
       --cloudxr_env "${CLOUDXR_ENV:-cloudxrjs}" --arena_teleop_device openxr \
-      --dataset_file "$RECORDED" --num_demos "$RECORDED_COUNT" --num_success_steps 10 \
+      --dataset_file "$RECORDED" --num_demos="$RECORDED_COUNT" --num_success_steps=10 \
       "${REGISTER[@]}" "${POSE_ENV_ARGS[@]}"
     ;;
   annotate)
