@@ -57,6 +57,10 @@ CAMERA_VIDEO_KEYS = {
 }
 LANGUAGE_KEY = "annotation.human.action.task_description"
 
+RIGHT_ARM_SIDES = ("right",)
+RIGHT_ARM_JOINT_FEATURE_GROUPS = {key: width for key, width in JOINT_FEATURE_GROUPS.items() if key.startswith("right_")}
+RIGHT_ARM_CAMERA_VIDEO_KEYS = {name: key for name, key in CAMERA_VIDEO_KEYS.items() if name != "left_wrist_cam"}
+
 
 def feature_names() -> list[str]:
     names = []
@@ -66,5 +70,7 @@ def feature_names() -> list[str]:
     return names
 
 
-def joint_feature_names(arm_joint_names: tuple[str, ...] = ARM_JOINT_NAMES) -> list[str]:
-    return [f"{side}_{name}" for side in SIDES for name in (*arm_joint_names, *TRACKED_FINGER_JOINT_SUFFIXES)]
+def joint_feature_names(
+    arm_joint_names: tuple[str, ...] = ARM_JOINT_NAMES, *, sides: tuple[str, ...] = SIDES
+) -> list[str]:
+    return [f"{side}_{name}" for side in sides for name in (*arm_joint_names, *TRACKED_FINGER_JOINT_SUFFIXES)]

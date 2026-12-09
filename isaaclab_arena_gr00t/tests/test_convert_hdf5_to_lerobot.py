@@ -13,7 +13,16 @@ import pandas as pd
 import pytest
 import yaml
 
-from isaaclab_arena.utils.sharpa_schema import CAMERA_VIDEO_KEYS, FEATURE_GROUPS, JOINT_FEATURE_GROUPS
+from isaaclab_arena.utils.sharpa_schema import (
+    CAMERA_VIDEO_KEYS,
+    FEATURE_GROUPS,
+    FINGERS_VALID,
+    HAND_ACTION_DIM,
+    JOINT_FEATURE_GROUPS,
+    RIGHT_ARM_CAMERA_VIDEO_KEYS,
+    RIGHT_ARM_JOINT_FEATURE_GROUPS,
+    WRIST_VALID,
+)
 from isaaclab_arena_gr00t.lerobot.config.dataset_config import Gr00tDatasetConfig
 from isaaclab_arena_gr00t.lerobot.convert_hdf5_to_lerobot import (
     _resolve_video_pairs,
@@ -210,6 +219,68 @@ def test_sharpa_joint_conversion_uses_processed_targets_and_preserves_order(
         del episode["obs/right_hand_joints"]
         with pytest.raises(ValueError, match="replay the source demos"):
             convert_trajectory_to_df(episode, 0, 0, config)
+
+
+def test_sharpa_right_arm_conversion_and_annotation_validation(tmp_path, monkeypatch):
+    monkeypatch.chdir(TestConstants.repo_root)
+    config_path = Path("isaaclab_arena_gr00t/lerobot/config/sharpa_panda_right_arm_config.yaml")
+    config_values = yaml.safe_load(config_path.read_text())
+    hdf5_path = tmp_path / "right_arm_replay.hdf5"
+    count = 3
+    targets = np.arange(count * 23, dtype=np.float32).reshape(count, 23)
+    measured = targets + 0.5
+    with h5py.File(hdf5_path, "w") as hdf5_file:
+        demos = hdf5_file.create_group("data")
+        demo = demos.create_group("demo_0")
+        packets = np.zeros((count, HAND_ACTION_DIM), dtype=np.float32)
+        packets[:, 6] = 1
+        packets[:, WRIST_VALID] = 2
+        packets[:, FINGERS_VALID] = 3
+        demo["actions"] = packets
+        demo["obs/right_palm_pose"] = packets[:, :7]
+        demo["obs/right_arm_joints"] = measured[:, :7]
+        demo["obs/right_hand_joints"] = measured[:, 7:]
+        demo["processed_actions"] = targets
+        for camera in RIGHT_ARM_CAMERA_VIDEO_KEYS:
+            demo[f"camera_obs/{camera}_rgb"] = np.zeros((count, 512, 512, 3), dtype=np.uint8)
+
+        assert validate_sharpa_annotations(demos, right_arm_only=True) == 1
+        with pytest.raises(ValueError, match=r"\(T, 50\)"):
+            validate_sharpa_annotations(demos)
+
+        config = Gr00tDatasetConfig(**(config_values | {"data_root": tmp_path, "hdf5_name": hdf5_path.name}))
+        assert config.lerobot_data_dir == tmp_path / hdf5_path.stem / "lerobot"
+        video_pairs = _resolve_video_pairs(config, demos, list(demos))
+        modality = generate_modality(config, video_pairs)
+        assert list(modality["video"]) == list(RIGHT_ARM_CAMERA_VIDEO_KEYS.values())
+        for signal in ("state", "action"):
+            assert list(modality[signal]) == list(RIGHT_ARM_JOINT_FEATURE_GROUPS)
+            assert [(part["start"], part["end"]) for part in modality[signal].values()] == [(0, 7), (7, 23)]
+        result = convert_trajectory_to_df(demo, 0, 0, config)
+        np.testing.assert_array_equal(np.stack(result["data"]["action"]), targets)
+        np.testing.assert_array_equal(np.stack(result["data"]["observation.state"]), measured)
+        features = get_feature_info(result["data"], {}, config)
+        for feature in ("action", "observation.state"):
+            assert features[feature]["shape"] == (23,)
+            assert features[feature]["names"][:7] == [f"right_panda_joint{i}" for i in range(1, 8)]
+            assert all(name.startswith("right_") for name in features[feature]["names"])
+
+        demo["camera_obs/left_wrist_cam_rgb"] = demo["camera_obs/right_wrist_cam_rgb"]
+        with pytest.raises(ValueError, match="unexpected left_wrist_cam_rgb"):
+            _resolve_video_pairs(config, demos, list(demos))
+        del demo["camera_obs/left_wrist_cam_rgb"]
+        del demo["camera_obs/front_cam_rgb"]
+        with pytest.raises(KeyError, match="front_cam_rgb.*demo_0"):
+            _resolve_video_pairs(config, demos, list(demos))
+
+        demo["obs/left_arm_joints"] = measured[:, :7]
+        with pytest.raises(ValueError, match="left-arm observations"):
+            convert_trajectory_to_df(demo, 0, 0, config)
+        del demo["obs/left_arm_joints"]
+        del demo["processed_actions"]
+        demo["processed_actions"] = np.zeros((count, 46), dtype=np.float32)
+        with pytest.raises(ValueError, match=r"\(T, 23\)"):
+            convert_trajectory_to_df(demo, 0, 0, config)
 
 
 def test_g1_convert_hdf5_to_lerobot():

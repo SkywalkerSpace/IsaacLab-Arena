@@ -1,0 +1,23 @@
+# Copyright (c) 2026, The Isaac Lab Arena Project Developers (https://github.com/isaac-sim/IsaacLab-Arena/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Right-arm pose replay: pre-step measured joints and post-step controller targets.
+# Override hdf5_name and language_instruction to convert other right-arm tasks.
+data_root: datasets/
+hdf5_name: panda_one_arm_lift_tray_recorded_3_joint_v1_3cam_replay.hdf5
+language_instruction: "Put the object in the pot."
+feature_layout: sharpa_right_arm_joint_v1
+robot_type: sharpa_panda_right_arm
+fps: 50
+action_name_sim: processed_actions
+pov_cam_name_sim: [robot_pov_cam_rgb, right_wrist_cam_rgb, front_cam_rgb]
+video_name_lerobot:
+  - observation.images.ego_view
+  - observation.images.right_wrist
+  - observation.images.front_view
+original_image_size: [512, 512, 3]
+target_image_size: [512, 512, 3]
+info_template_path: isaaclab_arena_gr00t/embodiments/sharpa_panda/info.json
+modality_template_path: isaaclab_arena_gr00t/embodiments/sharpa_panda/modality_right_arm_joint_v1.json

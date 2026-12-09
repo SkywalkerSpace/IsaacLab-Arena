@@ -19,6 +19,7 @@ from isaaclab_arena.utils.sharpa_schema import (
     HAND_ACTION_DIM,
     MOVE_ARM,
     MOVE_FINGERS,
+    RIGHT_ARM_SIDES,
     SIDES,
     WRIST_VALID,
 )
@@ -59,12 +60,17 @@ class SharpaDemoRecorderCfg(ArenaEnvRecorderManagerCfg):
     record_pre_step_actions = SharpaCommandRecorderCfg()
 
 
-class SharpaMimicEnv(IsaacLabArenaManagerBasedRLMimicEnv):
-    """Bimanual Mimic adapter using the same palm and finger commands as XR replay."""
+class _SharpaMimicEnv(IsaacLabArenaManagerBasedRLMimicEnv):
+    """Shared conversion between Mimic poses and absolute XR replay commands."""
+
+    eef_names: tuple[str, ...]
+    """End-effector names in the order used by the action space."""
 
     def get_robot_eef_pose(self, eef_name: str, env_ids: Sequence[int] | None = None) -> torch.Tensor:
+        if eef_name not in self.eef_names:
+            raise ValueError(f"Expected a Sharpa end effector in {self.eef_names}, got {eef_name!r}.")
         ids = slice(None) if env_ids is None else env_ids
-        pose = self.obs_buf["policy"][f"{eef_name}_palm_pose"][ids]
+        pose = self.obs_buf["policy"][f"{eef_name}_palm_pose"][ids, :]
         return pose_utils.make_pose(pose[..., :3], pose_utils.matrix_from_quat(pose[..., 3:7]))
 
     def target_eef_pose_to_action(
@@ -75,7 +81,7 @@ class SharpaMimicEnv(IsaacLabArenaManagerBasedRLMimicEnv):
         env_id: int = 0,
     ) -> torch.Tensor:
         hands = []
-        for side in SIDES:
+        for side in self.eef_names:
             p, matrix = pose_utils.unmake_pose(target_eef_pose_dict[side])
             if action_noise_dict is not None:
                 p = p + action_noise_dict[side] * torch.randn_like(p)
@@ -92,18 +98,32 @@ class SharpaMimicEnv(IsaacLabArenaManagerBasedRLMimicEnv):
     def actions_to_gripper_actions(self, actions: torch.Tensor) -> dict[str, torch.Tensor]:
         return {side: hand[..., FINGER_BENDS] for side, hand in self._split_commands(actions).items()}
 
-    @staticmethod
-    def _split_commands(actions: torch.Tensor) -> dict[str, torch.Tensor]:
-        action_dim = len(SIDES) * HAND_ACTION_DIM
+    @classmethod
+    def _split_commands(cls, actions: torch.Tensor) -> dict[str, torch.Tensor]:
+        action_dim = len(cls.eef_names) * HAND_ACTION_DIM
         if actions.shape[-1] != action_dim:
             raise ValueError(
                 f"Expected a {action_dim}-value Sharpa pose action. Build the task with --control_mode pose."
             )
         hands = actions.split(HAND_ACTION_DIM, dim=-1)
         if not all(torch.all(hand[..., WRIST_VALID] == COMMAND_MODE) for hand in hands):
-            raise ValueError("Mimic requires robot-frame commands. Re-record old raw XR demos with SharpaDemoRecorderCfg.")
-        return dict(zip(SIDES, hands))
+            raise ValueError(
+                "Mimic requires robot-frame commands. Re-record old raw XR demos with SharpaDemoRecorderCfg."
+            )
+        return dict(zip(cls.eef_names, hands, strict=True))
 
     def get_subtask_term_signals(self, env_ids: Sequence[int] | None = None) -> dict[str, torch.Tensor]:
         ids = slice(None) if env_ids is None else env_ids
-        return {name: value[ids] for name, value in self.obs_buf["subtask_terms"].items()}
+        return {name: value[ids, ...] for name, value in self.obs_buf["subtask_terms"].items()}
+
+
+class SharpaMimicEnv(_SharpaMimicEnv):
+    """Mimic adapter for two Sharpa hands using absolute palm commands."""
+
+    eef_names = SIDES
+
+
+class SharpaRightMimicEnv(_SharpaMimicEnv):
+    """Mimic adapter for a single right Sharpa hand using absolute palm commands."""
+
+    eef_names = RIGHT_ARM_SIDES

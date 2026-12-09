@@ -15,6 +15,8 @@ from isaaclab_arena.utils.sharpa_schema import (
     JOINT_ACTION_TERMS,
     JOINT_FEATURE_GROUPS,
     LANGUAGE_KEY,
+    RIGHT_ARM_CAMERA_VIDEO_KEYS,
+    RIGHT_ARM_JOINT_FEATURE_GROUPS,
     SIDES,
 )
 
@@ -33,11 +35,18 @@ class SharpaGr00tPolicyCfg(PolicyCfg):
     language_instruction: str | None = None
 
 
-@register_policy
-class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
+@dataclass
+class SharpaRightArmGr00tPolicyCfg(SharpaGr00tPolicyCfg):
+    """Configure a right-arm Panda–Sharpa checkpoint."""
+
+
+class _SharpaJointRollout:
     """Single-environment closed-loop GR00T inference with absolute Sharpa joint targets."""
 
-    name = "sharpa_gr00t"
+    _joint_feature_groups: dict[str, int]
+    _joint_term_widths: dict[str, int]
+    _camera_video_keys: dict[str, str]
+    _legacy_video_keys: list[str] | None = None
 
     def __init__(self, config: SharpaGr00tPolicyCfg):
         import zmq
@@ -55,21 +64,23 @@ class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
         self._chunk = None
         self._index = 0
         expected = {
-            "state": list(JOINT_FEATURE_GROUPS),
-            "action": list(JOINT_FEATURE_GROUPS),
+            "state": list(self._joint_feature_groups),
+            "action": list(self._joint_feature_groups),
             "language": [LANGUAGE_KEY],
         }
         try:
             actual = self._client.get_modality_config()
             video_keys = list(actual["video"].modality_keys) if "video" in actual else []
-            camera_by_video_key = {key: name for name, key in CAMERA_VIDEO_KEYS.items()}
-            four_view_keys = list(camera_by_video_key)
-            legacy_keys = [CAMERA_VIDEO_KEYS["front_cam"]]
+            camera_by_video_key = {key: name for name, key in self._camera_video_keys.items()}
+            expected_video_keys = list(camera_by_video_key)
             # Preserve the checkpoint's video order, but only accept known Sharpa layouts.
-            if sorted(video_keys) != sorted(four_view_keys) and video_keys != legacy_keys:
+            if sorted(video_keys) != sorted(expected_video_keys) and video_keys != self._legacy_video_keys:
+                expected_layout = str(expected_video_keys)
+                if self._legacy_video_keys is not None:
+                    expected_layout += f" or legacy {self._legacy_video_keys}"
                 raise ValueError(
                     f"Wrong checkpoint modality for 'video'; server returned {video_keys}, "
-                    f"expected {four_view_keys} or legacy {legacy_keys}. Check the checkpoint served on "
+                    f"expected {expected_layout}. Check the checkpoint served on "
                     f"{config.remote_host}:{config.remote_port}."
                 )
             self._video_cameras = {key: camera_by_video_key[key] for key in video_keys}
@@ -106,13 +117,14 @@ class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
         base = env.unwrapped
         manager = base.action_manager
         action_terms = {name: manager.get_term(name).action_dim for name in manager.active_terms}
-        expected_dim = sum(_JOINT_TERM_WIDTHS.values())
-        if base.num_envs != 1 or action_terms != _JOINT_TERM_WIDTHS or manager.total_action_dim != expected_dim:
+        term_widths = self._joint_term_widths
+        expected_dim = sum(term_widths.values())
+        if base.num_envs != 1 or action_terms != term_widths or manager.total_action_dim != expected_dim:
             raise ValueError(
                 "Sharpa rollout requires --num_envs 1 and --control_mode joint without OpenXR; "
                 f"got num_envs={base.num_envs}, action_terms={action_terms}, "
                 f"total_action_dim={manager.total_action_dim}; "
-                f"expected action_terms={_JOINT_TERM_WIDTHS}, total_action_dim={expected_dim}."
+                f"expected action_terms={term_widths}, total_action_dim={expected_dim}."
             )
         if self.action_chunk_transform is not None:
             raise ValueError("Use --no-action_smoothing; Sharpa does not apply action chunk transforms.")
@@ -121,11 +133,11 @@ class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
             self._index = 0
         action = self._chunk[:, self._index]
         self._index += 1
-        if tuple(action_terms) == JOINT_ACTION_TERMS:
+        if tuple(action_terms) == tuple(term_widths):
             return action
-        # The model emits canonical left/right blocks; Isaac Lab consumes manager order.
-        blocks = action.split(tuple(_JOINT_TERM_WIDTHS.values()), dim=-1)
-        by_term = dict(zip(JOINT_ACTION_TERMS, blocks, strict=True))
+        # The model emits canonical blocks; Isaac Lab consumes manager order.
+        blocks = action.split(tuple(term_widths.values()), dim=-1)
+        by_term = dict(zip(term_widths, blocks, strict=True))
         return torch.cat([by_term[name] for name in action_terms], dim=-1)
 
     def _predict(self, observation, device) -> torch.Tensor:
@@ -142,7 +154,7 @@ class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
                 raise ValueError(f"Expected a uint8 (1, 512, 512, 3) {obs_key}, got {rgb.shape}/{rgb.dtype}.")
             video[video_key] = rgb[:, None]
         state = {}
-        for key, width in JOINT_FEATURE_GROUPS.items():
+        for key, width in self._joint_feature_groups.items():
             values = observation["policy"][key].detach().cpu().numpy().astype(np.float32, copy=False)
             if values.shape != (1, width) or not np.isfinite(values).all():
                 raise ValueError(f"Invalid state group {key!r}: expected (1, {width}) finite values.")
@@ -154,7 +166,7 @@ class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
         })
         horizon = None
         joint_targets = []
-        for key, width in JOINT_FEATURE_GROUPS.items():
+        for key, width in self._joint_feature_groups.items():
             values = np.asarray(action[key], dtype=np.float32)
             if values.ndim != 3 or values.shape[0] != 1 or values.shape[-1] != width or not values.shape[1]:
                 raise ValueError(f"Invalid predicted action group {key!r}: {values.shape}.")
@@ -163,3 +175,24 @@ class SharpaGr00tPolicy(PolicyBase[SharpaGr00tPolicyCfg]):
             horizon = values.shape[1]
             joint_targets.append(values[:, : self.config.action_chunk_length])
         return torch.as_tensor(np.concatenate(joint_targets, axis=-1), device=device)
+
+
+@register_policy
+class SharpaGr00tPolicy(_SharpaJointRollout, PolicyBase[SharpaGr00tPolicyCfg]):
+    """Run a bimanual Sharpa checkpoint."""
+
+    name = "sharpa_gr00t"
+    _joint_feature_groups = JOINT_FEATURE_GROUPS
+    _joint_term_widths = _JOINT_TERM_WIDTHS
+    _camera_video_keys = CAMERA_VIDEO_KEYS
+    _legacy_video_keys = [CAMERA_VIDEO_KEYS["front_cam"]]
+
+
+@register_policy
+class SharpaRightArmGr00tPolicy(_SharpaJointRollout, PolicyBase[SharpaRightArmGr00tPolicyCfg]):
+    """Run a right-arm Panda–Sharpa checkpoint with three cameras and 23 joint targets."""
+
+    name = "sharpa_right_arm_gr00t"
+    _joint_feature_groups = RIGHT_ARM_JOINT_FEATURE_GROUPS
+    _joint_term_widths = {"right_joint_pos": sum(RIGHT_ARM_JOINT_FEATURE_GROUPS.values())}
+    _camera_video_keys = RIGHT_ARM_CAMERA_VIDEO_KEYS

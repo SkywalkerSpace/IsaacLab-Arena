@@ -1,3 +1,13 @@
+s=assets/command_panda_one_arm.sh
+bash "$s" record
+bash "$s" annotate
+bash "$s" generate
+bash "$s" replay-generated
+export DATA_SOURCE=generated
+bash "$s" convert
+bash "$s" train
+bash "$s" open-loop
+
 
 export TASK_NAME=gr1_two_arm_box_cleanup
 export LANGUAGE_INSTRUCTION="move the box lid onto the box"

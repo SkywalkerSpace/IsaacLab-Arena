@@ -22,6 +22,7 @@ import pandas as pd
 from isaaclab_arena.utils.sharpa_schema import (
     ARM_JOINT_NAMES,
     PANDA_ARM_JOINT_NAMES,
+    RIGHT_ARM_SIDES,
     feature_names,
     joint_feature_names,
 )
@@ -69,6 +70,8 @@ def _resolve_video_pairs(
     video_pairs = _get_video_pairs(config)
     for trajectory_id in trajectory_ids:
         camera_obs = hdf5_data[trajectory_id].get("camera_obs", {})
+        if config.feature_layout == "sharpa_right_arm_joint_v1" and "left_wrist_cam_rgb" in camera_obs:
+            raise ValueError(f"Right-arm replay {trajectory_id!r} contains an unexpected left_wrist_cam_rgb camera.")
         for camera_name, video_name in video_pairs:
             if camera_name not in camera_obs:
                 raise KeyError(
@@ -251,6 +254,8 @@ def get_feature_info(
     elif config.feature_layout == "sharpa_joint_v1":
         arm_joint_names = PANDA_ARM_JOINT_NAMES if config.robot_type == "sharpa_panda" else ARM_JOINT_NAMES
         feature_labels = joint_feature_names(arm_joint_names)
+    elif config.feature_layout == "sharpa_right_arm_joint_v1":
+        feature_labels = joint_feature_names(PANDA_ARM_JOINT_NAMES, sides=RIGHT_ARM_SIDES)
     else:
         policy_joints_config = load_robot_joints_config_from_yaml(config.policy_joints_config_path)
         feature_labels = [name for group in policy_joints_config.values() for name in group]
@@ -280,8 +285,11 @@ def get_feature_info(
 
 
 def _extract_aligned_sharpa_features(trajectory, config: Gr00tDatasetConfig) -> tuple[np.ndarray, np.ndarray]:
-    extract = extract_sharpa_joint_features if config.feature_layout == "sharpa_joint_v1" else extract_sharpa_features
-    return extract(trajectory, config.action_name_sim)
+    if config.feature_layout == "sharpa_right_arm_joint_v1":
+        return extract_sharpa_joint_features(trajectory, config.action_name_sim, right_arm_only=True)
+    if config.feature_layout == "sharpa_joint_v1":
+        return extract_sharpa_joint_features(trajectory, config.action_name_sim)
+    return extract_sharpa_features(trajectory, config.action_name_sim)
 
 
 def extract_teleop_command(trajectory: h5py.Dataset, teleop_key: str, config: Gr00tDatasetConfig) -> dict[str, Any]:

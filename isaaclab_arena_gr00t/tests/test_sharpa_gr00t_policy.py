@@ -12,8 +12,19 @@ import torch
 
 import pytest
 
-from isaaclab_arena.utils.sharpa_schema import CAMERA_VIDEO_KEYS, JOINT_FEATURE_GROUPS, LANGUAGE_KEY
-from isaaclab_arena_gr00t.policy.sharpa_gr00t_policy import SharpaGr00tPolicy, SharpaGr00tPolicyCfg
+from isaaclab_arena.utils.sharpa_schema import (
+    CAMERA_VIDEO_KEYS,
+    JOINT_FEATURE_GROUPS,
+    LANGUAGE_KEY,
+    RIGHT_ARM_CAMERA_VIDEO_KEYS,
+    RIGHT_ARM_JOINT_FEATURE_GROUPS,
+)
+from isaaclab_arena_gr00t.policy.sharpa_gr00t_policy import (
+    SharpaGr00tPolicy,
+    SharpaGr00tPolicyCfg,
+    SharpaRightArmGr00tPolicy,
+    SharpaRightArmGr00tPolicyCfg,
+)
 
 pytestmark = pytest.mark.gr00t_policy
 
@@ -93,3 +104,48 @@ def test_sharpa_policy_aligns_target_blocks_with_action_manager(sharpa_client):
     terms["right_joint_pos"].action_dim = 22
     with pytest.raises(ValueError, match=r"num_envs=1, action_terms=.*'right_joint_pos': 22"):
         policy.get_action(env, {})
+
+
+def test_sharpa_right_arm_policy_runs_only_right_joint_targets(sharpa_client):
+    client, modalities = sharpa_client
+    config = SharpaRightArmGr00tPolicyCfg(language_instruction="Put the object in the pot.", action_chunk_length=2)
+    with pytest.raises(ValueError, match="modality for 'video'"):
+        SharpaRightArmGr00tPolicy(config)
+    modalities["video"].modality_keys = list(RIGHT_ARM_CAMERA_VIDEO_KEYS.values())
+    with pytest.raises(ValueError, match="modality for 'state'"):
+        SharpaRightArmGr00tPolicy(config)
+    for group in ("state", "action"):
+        modalities[group].modality_keys = list(RIGHT_ARM_JOINT_FEATURE_GROUPS)
+
+    policy = SharpaRightArmGr00tPolicy(config)
+    targets = {
+        key: np.full((1, 3, width), index, dtype=np.float32)
+        for index, (key, width) in enumerate(RIGHT_ARM_JOINT_FEATURE_GROUPS.items(), start=1)
+    }
+    client.get_action.return_value = (targets, None)
+    observation = {
+        "camera_obs": {
+            f"{camera}_rgb": torch.zeros((1, 512, 512, 3), dtype=torch.uint8) for camera in RIGHT_ARM_CAMERA_VIDEO_KEYS
+        },
+        "policy": {key: torch.zeros((1, width)) for key, width in RIGHT_ARM_JOINT_FEATURE_GROUPS.items()},
+    }
+    terms = {"right_joint_pos": SimpleNamespace(action_dim=23)}
+    manager = SimpleNamespace(active_terms=list(terms), get_term=terms.__getitem__, total_action_dim=23)
+    env = SimpleNamespace(unwrapped=SimpleNamespace(num_envs=1, action_manager=manager, device="cpu"))
+
+    expected = torch.tensor([[1.0] * 7 + [2.0] * 16])
+    torch.testing.assert_close(policy.get_action(env, observation), expected)
+    torch.testing.assert_close(policy.get_action(env, observation), expected)
+    assert client.get_action.call_count == 1
+    payload = client.get_action.call_args.args[0]
+    assert list(payload["video"]) == list(RIGHT_ARM_CAMERA_VIDEO_KEYS.values())
+    assert list(payload["state"]) == list(RIGHT_ARM_JOINT_FEATURE_GROUPS)
+    torch.testing.assert_close(policy.get_action(env, observation), expected)
+    assert client.get_action.call_count == 2
+
+    manager.active_terms = ["right_hand_tracking"]
+    terms["right_hand_tracking"] = SimpleNamespace(action_dim=25)
+    manager.total_action_dim = 25
+    with pytest.raises(ValueError, match="--control_mode joint"):
+        policy.get_action(env, observation)
+    assert client.get_action.call_count == 2

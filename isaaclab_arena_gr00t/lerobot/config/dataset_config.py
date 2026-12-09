@@ -160,7 +160,7 @@ class Gr00tDatasetConfig:
         )
 
         assert self.hdf5_file_path.exists(), f"{self.hdf5_file_path} does not exist"
-        if self.feature_layout not in ("joints", "sharpa_pose_v1", "sharpa_joint_v1"):
+        if self.feature_layout not in ("joints", "sharpa_pose_v1", "sharpa_joint_v1", "sharpa_right_arm_joint_v1"):
             raise ValueError(f"Unknown dataset feature_layout: {self.feature_layout!r}")
         if self.feature_layout == "joints":
             assert Path(self.policy_joints_config_path).exists(), f"{self.policy_joints_config_path} does not exist"

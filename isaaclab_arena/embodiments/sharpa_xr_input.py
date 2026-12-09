@@ -83,8 +83,8 @@ def encode_hand(positions: np.ndarray, orientations: np.ndarray, valid: np.ndarr
     return action
 
 
-def build_sharpa_openxr_pipeline() -> OutputCombiner:
-    """Build the pinned Isaac Teleop hand-tracking graph; no controllers are required."""
+def build_sharpa_openxr_pipeline(sides: tuple[str, ...] = ("left", "right")) -> OutputCombiner:
+    """Build the hand-tracking graph with one action packet per requested side, in order."""
     from isaacteleop.retargeting_engine.deviceio_source_nodes import HandsSource
     from isaacteleop.retargeting_engine.interface import (
         BaseRetargeter,
@@ -105,6 +105,8 @@ def build_sharpa_openxr_pipeline() -> OutputCombiner:
         TransformMatrix,
     )
 
+    action_dim = len(sides) * HAND_ACTION_DIM
+
     class PackSharpaHands(BaseRetargeter):
         def __init__(self):
             super().__init__(name="pack_sharpa_iiwa14_hands")
@@ -112,14 +114,14 @@ def build_sharpa_openxr_pipeline() -> OutputCombiner:
             self._was_paused = True
 
         def input_spec(self) -> RetargeterIOType:
-            return {side: OptionalType(HandInput()) for side in ("left", "right")}
+            return {side: OptionalType(HandInput()) for side in sides}
 
         def output_spec(self) -> RetargeterIOType:
-            field = NDArrayType("action_flat", shape=(2 * HAND_ACTION_DIM,), dtype=DLDataType.FLOAT, dtype_bits=32)
+            field = NDArrayType("action_flat", shape=(action_dim,), dtype=DLDataType.FLOAT, dtype_bits=32)
             return {"action": TensorGroupType("action", [field])}
 
         def _compute_fn(self, inputs: RetargeterIO, outputs: RetargeterIO, context: ComputeContext) -> None:
-            action = np.zeros(2 * HAND_ACTION_DIM, dtype=np.float32)
+            action = np.zeros(action_dim, dtype=np.float32)
             now = context.graph_time.real_time_ns
             paused = context.execution_events.execution_state in (ExecutionState.PAUSED, ExecutionState.STOPPED)
             fresh = self._last_time_ns is not None and 0 <= now - self._last_time_ns <= 250_000_000
@@ -129,7 +131,7 @@ def build_sharpa_openxr_pipeline() -> OutputCombiner:
             # An explicit invalid packet on resume lets the action manager rebase even if the
             # runner did not step the simulation while paused or disconnected.
             if not rebase:
-                for i, side in enumerate(("left", "right")):
+                for i, side in enumerate(sides):
                     hand = inputs[side]
                     if not hand.is_none:
                         action[i * HAND_ACTION_DIM : (i + 1) * HAND_ACTION_DIM] = encode_hand(
@@ -143,7 +145,6 @@ def build_sharpa_openxr_pipeline() -> OutputCombiner:
     hands = HandsSource(name="hands")
     anchor = ValueInput("world_T_anchor", TransformMatrix())
     hands_in_world = hands.transformed(anchor.output(ValueInput.VALUE))
-    packed = PackSharpaHands().connect(
-        {"left": hands_in_world.output(hands.LEFT), "right": hands_in_world.output(hands.RIGHT)}
-    )
+    hand_outputs = {"left": hands.LEFT, "right": hands.RIGHT}
+    packed = PackSharpaHands().connect({side: hands_in_world.output(hand_outputs[side]) for side in sides})
     return OutputCombiner({"action": packed.output("action")})
