@@ -14,9 +14,8 @@ all RGB/RGBA cameras present in the task's scene, including the GR1 ``front_cam`
 (saved as ``camera_obs/front_cam_rgb``). Use ``--camera_names`` to record only a selected subset.
 Episodes are replayed sequentially in one environment; the input dataset is never modified and an
 existing output file is never overwritten. No LeRobot conversion or MP4 encoding is performed.
-For Sharpa lift-tray demos recorded with OpenXR, register the matching Arena task (Panda or IIWA14)
-with ``--control_mode pose`` and the Arena external callback. The default joint controller cannot
-replay these pose commands.
+For Panda lift-tray demos recorded with OpenXR, register the Panda Arena task with ``--control_mode pose``
+and the Arena external callback. The default joint controller cannot replay these pose commands.
 
 Output layout (T is the number of source actions)::
 
@@ -404,7 +403,7 @@ def main():  # noqa: C901
                         expected_shape = (env.action_manager.total_action_dim,)
                         if tuple(first_action.shape) != expected_shape:
                             hint = "Rebuild the replay environment with the same controller used to record the demo."
-                            if task.split(":")[-1] in ("sharpa_iiwa14_two_arm_lift_tray", "panda_two_arm_lift_tray"):
+                            if task.split(":")[-1] == "panda_two_arm_lift_tray":
                                 hint += " For Sharpa OpenXR/Mimic demos, pass --control_mode pose."
                             raise ValueError(
                                 f"Action shape mismatch: dataset has {tuple(first_action.shape)}, task {task!r} "

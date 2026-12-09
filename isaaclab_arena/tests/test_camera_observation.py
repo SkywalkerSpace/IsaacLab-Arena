@@ -81,13 +81,14 @@ def test_camera_observation():
 def _test_sharpa_lift_tray_camera_observations(simulation_app) -> bool:
     from isaaclab_arena.environments.arena_env_builder import ArenaEnvBuilder
     from isaaclab_arena.environments.arena_env_builder_cfg import ArenaEnvBuilderCfg
-    from isaaclab_arena_environments.sharpa_iiwa14_two_arm_lift_tray_environment import (
-        SharpaIiwa14TwoArmLiftTrayEnvironment,
-        SharpaIiwa14TwoArmLiftTrayEnvironmentCfg,
+
+    from isaaclab_arena_environments.panda_two_arm_lift_tray_environment import (
+        PandaTwoArmLiftTrayEnvironment,
+        PandaTwoArmLiftTrayEnvironmentCfg,
     )
 
-    arena = SharpaIiwa14TwoArmLiftTrayEnvironment().build(
-        SharpaIiwa14TwoArmLiftTrayEnvironmentCfg(enable_cameras=True, control_mode="pose", randomize_object_poses=False)
+    arena = PandaTwoArmLiftTrayEnvironment().build(
+        PandaTwoArmLiftTrayEnvironmentCfg(enable_cameras=True, control_mode="pose", randomize_object_poses=False)
     )
     env = ArenaEnvBuilder(arena, ArenaEnvBuilderCfg(device="cpu", solve_relations=False)).make_registered()
     try:

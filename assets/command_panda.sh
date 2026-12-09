@@ -16,7 +16,7 @@ usage() {
     'Usage: bash assets/command_panda.sh STAGE' \
     'Stages: record, replay-recorded, annotate, generate, replay-generated, convert,' \
     '        train, open-loop, serve, evaluate' \
-    'Default: Panda + Sharpa. Set TASK_NAME=sharpa_iiwa14_two_arm_lift_tray to use IIWA14.' \
+    'Task: Panda + Sharpa dual-arm lift-tray.' \
     'Start with 3 demos; keep DATA_SOURCE=recorded to train on the validated recording baseline.' \
     'Set DATA_SOURCE=generated for convert/train/evaluation of the Mimic-generated dataset.' \
     'Replay and convert again for four-camera training. Evaluation also supports legacy front-view joint checkpoints.' \
@@ -31,12 +31,8 @@ require_new() { [[ ! -e "$1" ]] || fail "Output already exists: $1"; }
 run_arena() { "${ARENA_PYTHON:-python}" "$@"; }
 run_gr00t() { (cd "$GROOT_ROOT" && uv run python "$@"); }
 
-TASK=${TASK_NAME:-panda_two_arm_lift_tray}
-case "$TASK" in
-  panda_two_arm_lift_tray) EMBODIMENT=sharpa_panda ;;
-  sharpa_iiwa14_two_arm_lift_tray) EMBODIMENT=sharpa_iiwa14 ;;
-  *) fail "Unsupported TASK_NAME: $TASK" ;;
-esac
+TASK=$TASK_NAME
+EMBODIMENT=sharpa_panda
 INSTRUCTION=${LANGUAGE_INSTRUCTION:-'put the two objects in the tray and then lift the tray'}
 LAB_ROOT=${LAB_ROOT:-"$ROOT/submodules/IsaacLab"}
 GROOT_ROOT=${GROOT_ROOT:-"$ROOT/submodules/Isaac-GR00T"}
