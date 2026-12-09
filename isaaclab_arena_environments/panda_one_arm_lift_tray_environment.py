@@ -129,7 +129,7 @@ class PandaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[PandaOneArmLiftTray
             return asset
 
         # Shift the dual-arm left slot toward the right arm so XY jitter stays inside its workspace.
-        obj0 = make_object("obj0", "Obj0", cfg.lift_tray_obj0_path, (0.07, 0.55), (1.0, 1.0, 1.0), is_pickup=True)
+        obj0 = make_object("obj0", "Obj0", cfg.lift_tray_obj0_path, (0.05, 0.55), (1.0, 1.0, 1.0), is_pickup=True)
         obj1 = make_object("obj1", "Obj1", cfg.lift_tray_obj1_path, (0.15, 0.55), (1.0, 1.0, 1.0), is_pickup=True)
         pot = make_object("pot", "Pot", cfg.lift_tray_pot_path, (0.0, 0.30), (1.5, 1.5, 1.0), yaw=math.pi / 2)
 

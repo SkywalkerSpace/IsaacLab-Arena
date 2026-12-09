@@ -38,13 +38,13 @@ else
 fi
 LAB_ROOT=${LAB_ROOT:-"$ROOT/submodules/IsaacLab"}
 GROOT_ROOT=${GROOT_ROOT:-"$ROOT/submodules/Isaac-GR00T"}
-RECORDED_COUNT=${RECORDED_COUNT:-3}
-GENERATED_COUNT=${GENERATED_COUNT:-3}
+RECORDED_COUNT=${RECORDED_COUNT:-300}
+GENERATED_COUNT=${GENERATED_COUNT:-1000}
 DATA_SOURCE=${DATA_SOURCE:-recorded}
 PORT=${PORT:-5555}
 SEED=${SEED:-42}
 EVAL_SEED=${EVAL_SEED:-7}
-EPISODE_LENGTH_S=${EPISODE_LENGTH_S:-30}
+EPISODE_LENGTH_S=${EPISODE_LENGTH_S:-10}
 RECORDED="datasets/${TASK}_recorded_${RECORDED_COUNT}.hdf5"
 ANNOTATED="datasets/${TASK}_annotated_${RECORDED_COUNT}.hdf5"
 GENERATED="datasets/${TASK}_generated_${RECORDED_COUNT}_${GENERATED_COUNT}.hdf5"
@@ -59,7 +59,7 @@ DATASET="$ROOT/${INPUT_REPLAY%.hdf5}/lerobot"
 REPLAY_FILENAME=${INPUT_REPLAY##*/}
 MODEL_DIR=${MODEL_DIR:-"$ROOT/models/${REPLAY_FILENAME%.hdf5}"}
 BASE_MODEL=${BASE_MODEL:-nvidia/GR00T-N1.6-3B}
-MAX_STEPS=${MAX_STEPS:-100}
+MAX_STEPS=${MAX_STEPS:-50000}
 CHECKPOINT=${CHECKPOINT:-"$MODEL_DIR/checkpoint-$MAX_STEPS"}
 MODALITY="$ROOT/isaaclab_arena_gr00t/embodiments/sharpa_panda/sharpa_panda_right_arm_data_config.py"
 DATASET_CFG="isaaclab_arena_gr00t/lerobot/config/sharpa_panda_right_arm_config.yaml"
@@ -117,9 +117,9 @@ case "$1" in
     require_file "$GROOT_ROOT/gr00t/experiment/launch_finetune.py"
     run_gr00t gr00t/experiment/launch_finetune.py --dataset-path "$DATASET" --output-dir "$MODEL_DIR" \
       --modality-config-path "$MODALITY" --embodiment-tag NEW_EMBODIMENT --base-model-path "$BASE_MODEL" \
-      --num-gpus 1 --global-batch-size "${GLOBAL_BATCH_SIZE:-4}" \
+      --num-gpus 1 --global-batch-size "${GLOBAL_BATCH_SIZE:-16}" \
       --gradient-accumulation-steps "${GRAD_ACCUM:-1}" --max-steps "$MAX_STEPS" \
-      --save-steps "${SAVE_STEPS:-100}" --save-total-limit 3 --dataloader-num-workers "${DATALOADER_WORKERS:-2}" \
+      --save-steps "${SAVE_STEPS:-10000}" --save-total-limit 2 --dataloader-num-workers "${DATALOADER_WORKERS:-4}" \
       --no-tune-llm --no-tune-visual --tune-projector --tune-diffusion-model
     ;;
   open-loop)
