@@ -80,7 +80,8 @@ class PandaOneArmBoxLidEnvironment(ArenaEnvironmentFactory[PandaOneArmBoxLidEnvi
             lid_path, _LID_SCALE, "/box_cleanup_lid/Geometry/box_cleanup_lid/box_cleanup_lid_geom_1_visual"
         )
         lid_bottom = lid_bounds.min_point[0, 2].item()
-        lid_z = _TABLE_HEIGHT - lid_bottom
+        # Start just above the tabletop so the lid can settle without initial penetration.
+        lid_z = _TABLE_HEIGHT - lid_bottom + 0.003
         box_z = _TABLE_HEIGHT - box_bounds.min_point[0, 2].item()
         rim_z = box_bounds.max_point[0, 2].item()
 
@@ -104,7 +105,8 @@ class PandaOneArmBoxLidEnvironment(ArenaEnvironmentFactory[PandaOneArmBoxLidEnvi
             spawn_cfg_addon={
                 "physics_material": sim_utils.RigidBodyMaterialCfg(static_friction=1.5, dynamic_friction=1.3),
             },
-            initial_pose=Pose(position_xyz=(0.32, 0.32, lid_z)),
+            # Move inward from the front edge while staying to the right of the box.
+            initial_pose=Pose(position_xyz=(0.40, 0.42, lid_z)),
         )
         box = Object(
             name="box",
