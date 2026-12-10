@@ -10,7 +10,7 @@ export LANGUAGE_INSTRUCTION="pick the cup and open the drawer, then put the cup 
 
 export TASK_NAME=panda_one_arm_lift_tray
 export LANGUAGE_INSTRUCTION="put the two objects in the tray"
-s
+
 export TASK_NAME=panda_one_arm_pouring
 export LANGUAGE_INSTRUCTION="pick up the cup, pour the ball into the bowl, then pick up the bowl and place it on the tray"
 

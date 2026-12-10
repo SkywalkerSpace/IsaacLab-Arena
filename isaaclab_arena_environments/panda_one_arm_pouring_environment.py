@@ -19,7 +19,6 @@ from isaaclab_arena_environments.gr1_two_arm_pouring_environment import (
     CUP_SCALE,
     TABLE_SURFACE_HEIGHT,
     _pouring_collision_body,
-    _spawn_packing_table_without_container,
     _spawn_pouring_ball,
     _spawn_pouring_object,
 )
@@ -131,15 +130,14 @@ class PandaOneArmPouringEnvironment(ArenaEnvironmentFactory[PandaOneArmPouringEn
         source_scene = ObjectTableSceneCfg(num_envs=1, env_spacing=2.5, replicate_physics=True)
         table = Object(
             name="packing_table",
-            prim_path=source_scene.packing_table.prim_path,
+            prim_path="{ENV_REGEX_NS}/PackingTable",
             object_type=ObjectType.BASE,
-            spawner_cfg=source_scene.packing_table.spawn.replace(
-                func=_spawn_packing_table_without_container, make_uninstanceable=True
+            spawner_cfg=sim_utils.CuboidCfg(
+                size=(0.90, 0.78, TABLE_SURFACE_HEIGHT),
+                collision_props=sim_utils.CollisionPropertiesCfg(),
+                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.42, 0.34, 0.27)),
             ),
-            initial_pose=Pose(
-                position_xyz=tuple(source_scene.packing_table.init_state.pos),
-                rotation_xyzw=tuple(source_scene.packing_table.init_state.rot),
-            ),
+            initial_pose=Pose(position_xyz=(0.0, 0.55, TABLE_SURFACE_HEIGHT / 2)),
         )
         props = []
         for name, path in asset_paths.items():

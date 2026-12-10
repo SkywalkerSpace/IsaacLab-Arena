@@ -33,7 +33,8 @@ if TYPE_CHECKING:
 
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "usd"
 _TABLE_HEIGHT = 1.0
-_CAN_SLOTS_XY = ((0.065, 0.52), (0.195, 0.52))
+# Slot Z is the support surface height. The table's far edge is at y = 0.94.
+_CAN_SLOTS_XYZ = ((0.065, 0.52, _TABLE_HEIGHT), (0.195, 1.05, 0.0))
 _BOX_SLOTS_XY = ((-0.02, 0.29), (0.21, 0.29))
 
 
@@ -81,7 +82,7 @@ def _reset_can_sort_rows(
         return
     rng = get_layout_rng(env, randomization_seed)
     for slots, asset_pairs, max_jitter in (
-        (_CAN_SLOTS_XY, (("blue_can", "red_can"), ("blue_can_holder", "red_can_holder")), 0.015),
+        (_CAN_SLOTS_XYZ, (("blue_can", "red_can"), ("blue_can_holder", "red_can_holder")), 0.015),
         (_BOX_SLOTS_XY, (("blue_box", "red_box"),), 0.015),
     ):
         swap = torch.rand((len(env_ids), 1), device=env.device, generator=rng) < 0.5
@@ -91,7 +92,8 @@ def _reset_can_sort_rows(
                 asset = env.scene[name]
                 pose = asset.data.default_root_pose.torch[env_ids].clone()
                 slot_delta = pose.new_tensor(other_slot) - pose.new_tensor(current_slot)
-                pose[:, :2] += jitter + swap * slot_delta
+                pose[:, : len(current_slot)] += swap * slot_delta
+                pose[:, :2] += jitter
                 pose[:, :3] += env.scene.env_origins[env_ids]
                 asset.write_root_pose_to_sim_index(root_pose=pose, env_ids=env_ids)
 
@@ -165,20 +167,23 @@ class PandaOneArmCanSortRandomEnvironment(ArenaEnvironmentFactory[PandaOneArmCan
         assets = [table, ground, light]
         can_geometry, box_bounds, min_height_by_color = {}, {}, {}
         can_colors = {"blue": (0.02, 0.08, 0.8), "red": (0.8, 0.02, 0.02)}
-        for color, can_xy, box_xy in zip(CAN_SORT_COLORS, _CAN_SLOTS_XY, _BOX_SLOTS_XY, strict=True):
+        for color, (can_x, can_y, support_z), box_xy in zip(
+            CAN_SORT_COLORS, _CAN_SLOTS_XYZ, _BOX_SLOTS_XY, strict=True
+        ):
             can_path = getattr(cfg, f"can_sort_{color}_can_path")
             can_lo, can_hi = bounds(can_path, CAN_SCALE)
             can_bottom = ((can_lo[0] + can_hi[0]) / 2, (can_lo[1] + can_hi[1]) / 2, can_lo[2])
             can_radius = max(can_hi[0] - can_lo[0], can_hi[1] - can_lo[1]) / 2
             can_geometry[color] = (can_bottom, can_radius)
-            can_z = _TABLE_HEIGHT - can_lo[2]
-            min_height_by_color[color] = can_z + CAN_GRASP_MIN_LIFT
+            can_z = support_z - can_lo[2]
+            # Either color can occupy the tabletop target slot after reset.
+            min_height_by_color[color] = _TABLE_HEIGHT - can_lo[2] + CAN_GRASP_MIN_LIFT
             can = make_prop(
                 f"{color}_can",
                 f"{color.title()}Can",
                 can_path,
                 CAN_SCALE,
-                Pose(position_xyz=(*can_xy, can_z)),
+                Pose(position_xyz=(can_x, can_y, can_z)),
                 rigid_props=sim_utils.RigidBodyPropertiesCfg(),
                 mass_props=sim_utils.MassPropertiesCfg(mass=0.2),
                 physics_material=sim_utils.RigidBodyMaterialCfg(static_friction=1.5, dynamic_friction=1.5),
@@ -205,9 +210,9 @@ class PandaOneArmCanSortRandomEnvironment(ArenaEnvironmentFactory[PandaOneArmCan
             holder_scale = (scale_xy, scale_xy, CAN_HOLDER_HEIGHT / (base_holder_max[2] - base_holder_min[2]))
             holder_lo, holder_hi = bounds(CAN_HOLDER_PATH, holder_scale)
             holder_pos = (
-                can_xy[0] + can_bottom[0] - (holder_lo[0] + holder_hi[0]) / 2,
-                can_xy[1] + can_bottom[1] - (holder_lo[1] + holder_hi[1]) / 2,
-                _TABLE_HEIGHT - holder_lo[2],
+                can_x + can_bottom[0] - (holder_lo[0] + holder_hi[0]) / 2,
+                can_y + can_bottom[1] - (holder_lo[1] + holder_hi[1]) / 2,
+                support_z - holder_lo[2],
             )
             holder = make_prop(
                 f"{color}_can_holder",
