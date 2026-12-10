@@ -1,0 +1,185 @@
+# Copyright (c) 2026, The Isaac Lab Arena Project Developers (https://github.com/isaac-sim/IsaacLab-Arena/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+defaults:
+  - _self_
+  - override hydra/job_logging: stdout
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+
+cluster:
+  num_nodes: 1
+  component_placement:
+    actor,env,rollout: "0"
+
+runner:
+  task_type: embodied
+  only_eval: false
+  max_epochs: 1
+  max_steps: -1
+  val_check_interval: -1
+  save_interval: 1
+  resume_dir: ${oc.env:ARENA_RLINF_RESUME_DIR,null}
+  ckpt_path: ${oc.env:ARENA_RLINF_EVAL_WEIGHTS,null}
+  eval_policy_path: ${runner.ckpt_path} # IsaacLab's CLI prints this field; RLinf 0.3.0 loads ckpt_path.
+  logger:
+    log_path: logs/rlinf
+    project_name: rlinf
+    experiment_name: panda_two_arm_lift_tray_gr00t_n1d6
+    logger_backends: [tensorboard]
+
+algorithm:
+  group_size: 1
+  normalize_advantages: true
+  adv_type: gae
+  loss_type: actor_critic
+  loss_agg_func: token-mean
+  update_epoch: 1
+  reward_type: chunk_level
+  logprob_type: chunk_level
+  entropy_type: chunk_level
+  gamma: 0.99
+  gae_lambda: 0.95
+  kl_penalty: kl
+  kl_beta: 0.0
+  entropy_bonus: 0.0
+  clip_ratio_high: 0.2
+  clip_ratio_low: 0.2
+  clip_ratio_c: 3.0
+  clip_log_ratio_min: -20
+  clip_log_ratio_max: 20
+  value_clip: 0.2
+  huber_delta: 10.0
+  filter_rewards: false
+
+env:
+  group_name: EnvGroup
+  train: &panda_env
+    env_type: isaaclab
+    total_num_envs: 2
+    seed: 42
+    rollout_epoch: 1
+    group_size: 1
+    auto_reset: true
+    ignore_terminations: false
+    use_rel_reward: false
+    # The task's native time_out termination determines actual episode length.
+    max_episode_steps: 512
+    max_steps_per_rollout_epoch: 512
+    randomize_object_poses: ${oc.decode:${oc.env:ARENA_RLINF_RANDOMIZE,true}}
+    video_cfg:
+      save_video: false
+      info_on_video: true
+      video_base_dir: ${runner.logger.log_path}/video/train
+    init_params:
+      id: panda_two_arm_lift_tray
+      num_envs: null
+      # Match the default SFT prompt in command_panda.sh; Arena terminates at placement.
+      task_description: ${oc.env:ARENA_RLINF_INSTRUCTION,'put the two objects in the tray and then lift the tray'}
+  eval:
+    <<: *panda_env
+    total_num_envs: 1
+    rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_EVAL_ROLLOUTS,1}}
+    seed: 43
+    is_eval: true
+    video_cfg:
+      save_video: false
+      info_on_video: true
+      video_base_dir: ${runner.logger.log_path}/video/eval
+
+actor:
+  group_name: ActorGroup
+  training_backend: fsdp
+  num_gpus: 1
+  micro_batch_size: 1
+  global_batch_size: 8
+  seed: 1234
+  enable_offload: true
+  model: &panda_model
+    model_type: gr00t_n1d6
+    model_path: ${oc.env:ARENA_RLINF_MODEL_PATH}
+    processor_path: ${oc.env:ARENA_RLINF_PROCESSOR_PATH}
+    precision: bf16
+    trust_remote_code: true
+    is_lora: false
+    embodiment_tag: new_embodiment
+    obs_converter_type: arena_sharpa_panda_dual_arm
+    action_dim: 46
+    # Keep the checkpoint's native 16-step prediction horizon; execute only the first target.
+    num_action_chunks: 1
+    denoising_steps: 4
+    add_value_head: true
+    no_split_modules:
+      - Qwen3DecoderLayer
+      - Siglip2EncoderLayer
+      - FlowMatchingActionHeadForRLActionPrediction
+      - TimestepEncoder
+      - TimestepEmbedding
+      - ValueHead
+      - ExploreNoiseNet
+    rl_head_config:
+      add_value_head: true
+      noise_method: flow_sde
+      joint_logprob: false
+      ignore_last: false
+      safe_get_logprob: false
+      noise_anneal: false
+      noise_params: [0.7, 0.3, 400]
+      noise_level: 0.5
+      # RLinf otherwise perturbs and clips decoded absolute joint angles to [-1, 1].
+      action_noise_scale: 0.0
+      chunk_critic_input: false
+      detach_critic_input: true
+      disable_dropout: true
+      use_vlm_value: false
+      padding_value: 1024
+  optim:
+    lr: 5.0e-6
+    value_lr: 1.0e-4
+    adam_beta1: 0.9
+    adam_beta2: 0.95
+    adam_eps: 1.0e-8
+    weight_decay: 0.01
+    clip_grad: 1.0
+    critic_warmup_steps: 0
+  fsdp_config:
+    strategy: fsdp
+    sharding_strategy: full_shard
+    use_orig_params: false
+    wrap_policy:
+      transformer_layer_cls_to_wrap:
+        - Qwen3DecoderLayer
+        - Siglip2EncoderLayer
+        - FlowMatchingActionHeadForRLActionPrediction
+        - TimestepEncoder
+        - TimestepEmbedding
+        - ValueHead
+    mixed_precision:
+      param_dtype: ${actor.model.precision}
+      reduce_dtype: ${actor.model.precision}
+      buffer_dtype: ${actor.model.precision}
+
+rollout:
+  group_name: RolloutGroup
+  rollout_backend: huggingface
+  enable_offload: true
+  pipeline_stage_num: 1
+  model:
+    <<: *panda_model
+
+weight_syncer:
+  type: bucket
+  bucket:
+    bucket_size: 67108864
+    bucket_dtype: bf16
+    load_instant: true
+
+reward:
+  use_reward_model: false
+critic:
+  use_critic_model: false
