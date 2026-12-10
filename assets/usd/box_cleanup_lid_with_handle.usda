@@ -26,17 +26,20 @@ def Xform "box_cleanup_lid" (
             float3 physics:diagonalInertia = None
             quatf physics:principalAxes = None
 
-            def Xform "DrawerHandle"
+            def Xform "DrawerHandle" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
+                rel material:binding = </box_cleanup_lid/Materials/box_cleanup_lid_geom_1_material>
+
                 def Cube "Grip" (
                     prepend apiSchemas = ["PhysicsCollisionAPI"]
                 )
                 {
                     double size = 1
                     float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
-                    color3f[] primvars:displayColor = [(0.12, 0.23, 0.30)]
                     double3 xformOp:translate = (0, 0, 0.15)
-                    float3 xformOp:scale = (0.17, 0.032, 0.03)
+                    float3 xformOp:scale = (0.21, 0.032, 0.03)
                     uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
                 }
 
@@ -46,9 +49,8 @@ def Xform "box_cleanup_lid" (
                 {
                     double size = 1
                     float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
-                    color3f[] primvars:displayColor = [(0.12, 0.23, 0.30)]
-                    double3 xformOp:translate = (-0.068, 0, 0.105)
-                    float3 xformOp:scale = (0.032, 0.032, 0.07)
+                    double3 xformOp:translate = (-0.093, 0, 0.105)
+                    float3 xformOp:scale = (0.022, 0.022, 0.07)
                     uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
                 }
 
@@ -58,9 +60,8 @@ def Xform "box_cleanup_lid" (
                 {
                     double size = 1
                     float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
-                    color3f[] primvars:displayColor = [(0.12, 0.23, 0.30)]
-                    double3 xformOp:translate = (0.068, 0, 0.105)
-                    float3 xformOp:scale = (0.032, 0.032, 0.07)
+                    double3 xformOp:translate = (0.093, 0, 0.105)
+                    float3 xformOp:scale = (0.022, 0.022, 0.07)
                     uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
                 }
             }
