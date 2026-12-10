@@ -14,7 +14,8 @@ usage() {
     '        train, open-loop, serve, evaluate' \
     'DATA_SOURCE=recorded (default) or generated selects the replay used for training.' \
     'For the default task, record demos by placing obj1 first and then obj0.' \
-    'Use TASK_NAME and LANGUAGE_INSTRUCTION together for another right-arm Panda task.' \
+    'Set TASK_NAME=panda_one_arm_box_lid to record and train the handled lid task.' \
+    'Set TASK_NAME and LANGUAGE_INSTRUCTION for other right-arm Panda tasks.' \
     'Arena: ARENA_PYTHON, LAB_ROOT, CLOUDXR_ENV. GR00T: GROOT_ROOT, MODEL_DIR, CHECKPOINT.' \
     'Run serve in a separate shell before evaluate; match PORT (default 5555).'
 }
@@ -31,11 +32,17 @@ esac
 
 TASK=${TASK_NAME:-panda_one_arm_lift_tray}
 EMBODIMENT=sharpa_panda_right_arm
-if [[ "$TASK" == panda_one_arm_lift_tray ]]; then
-  INSTRUCTION=${LANGUAGE_INSTRUCTION:-'Pick up both objects with the right hand and place them in the tray.'}
-else
-  INSTRUCTION=${LANGUAGE_INSTRUCTION:?Set LANGUAGE_INSTRUCTION for the selected TASK_NAME.}
-fi
+DEFAULT_EPISODE_LENGTH_S=10
+case "$TASK" in
+  panda_one_arm_lift_tray)
+    INSTRUCTION=${LANGUAGE_INSTRUCTION:-'Pick up both objects with the right hand and place them in the tray.'}
+    ;;
+  panda_one_arm_box_lid)
+    INSTRUCTION=${LANGUAGE_INSTRUCTION:-'Pick up the lid by its handle with the right hand and place it on the box.'}
+    DEFAULT_EPISODE_LENGTH_S=15
+    ;;
+  *) INSTRUCTION=${LANGUAGE_INSTRUCTION:?Set LANGUAGE_INSTRUCTION for the selected TASK_NAME.} ;;
+esac
 LAB_ROOT=${LAB_ROOT:-"$ROOT/submodules/IsaacLab"}
 GROOT_ROOT=${GROOT_ROOT:-"$ROOT/submodules/Isaac-GR00T"}
 RECORDED_COUNT=${RECORDED_COUNT:-300}
@@ -44,7 +51,7 @@ DATA_SOURCE=${DATA_SOURCE:-recorded}
 PORT=${PORT:-5555}
 SEED=${SEED:-42}
 EVAL_SEED=${EVAL_SEED:-7}
-EPISODE_LENGTH_S=${EPISODE_LENGTH_S:-10}
+EPISODE_LENGTH_S=${EPISODE_LENGTH_S:-$DEFAULT_EPISODE_LENGTH_S}
 RECORDED="datasets/${TASK}_recorded_${RECORDED_COUNT}.hdf5"
 ANNOTATED="datasets/${TASK}_annotated_${RECORDED_COUNT}.hdf5"
 GENERATED="datasets/${TASK}_generated_${RECORDED_COUNT}_${GENERATED_COUNT}.hdf5"

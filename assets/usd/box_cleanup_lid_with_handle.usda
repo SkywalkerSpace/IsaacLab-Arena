@@ -1,0 +1,69 @@
+#usda 1.0
+(
+    defaultPrim = "box_cleanup_lid"
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "box_cleanup_lid" (
+    prepend references = @./box_cleanup_lid.usd@
+)
+{
+    # The referenced lid's extents hint does not include the handle.
+    float3[] extentsHint = None
+
+    over "Geometry"
+    {
+        over "box_cleanup_lid" (
+            delete apiSchemas = ["PhysicsArticulationRootAPI", "NewtonArticulationRootAPI"]
+        )
+        {
+            # One body for the lid and all handle colliders. Let physics recompute
+            # its center of mass and inertia with the handle included.
+            float physics:mass = 0.30
+            point3f physics:centerOfMass = None
+            float3 physics:diagonalInertia = None
+            quatf physics:principalAxes = None
+
+            def Xform "DrawerHandle"
+            {
+                def Cube "Grip" (
+                    prepend apiSchemas = ["PhysicsCollisionAPI"]
+                )
+                {
+                    double size = 1
+                    float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+                    color3f[] primvars:displayColor = [(0.12, 0.23, 0.30)]
+                    double3 xformOp:translate = (0, 0, 0.15)
+                    float3 xformOp:scale = (0.17, 0.032, 0.03)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                }
+
+                def Cube "LeftPost" (
+                    prepend apiSchemas = ["PhysicsCollisionAPI"]
+                )
+                {
+                    double size = 1
+                    float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+                    color3f[] primvars:displayColor = [(0.12, 0.23, 0.30)]
+                    double3 xformOp:translate = (-0.068, 0, 0.105)
+                    float3 xformOp:scale = (0.032, 0.032, 0.07)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                }
+
+                def Cube "RightPost" (
+                    prepend apiSchemas = ["PhysicsCollisionAPI"]
+                )
+                {
+                    double size = 1
+                    float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+                    color3f[] primvars:displayColor = [(0.12, 0.23, 0.30)]
+                    double3 xformOp:translate = (0.068, 0, 0.105)
+                    float3 xformOp:scale = (0.032, 0.032, 0.07)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                }
+            }
+        }
+    }
+}

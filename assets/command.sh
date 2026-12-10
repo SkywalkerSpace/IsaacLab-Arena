@@ -5,6 +5,9 @@ export LANGUAGE_INSTRUCTION="pick the can and put it in the box of the same colo
 export TASK_NAME=panda_one_arm_coffee
 export LANGUAGE_INSTRUCTION="insert the coffee pod into the coffee machine and close the lid"
 
+export TASK_NAME=panda_one_arm_box_lid
+export LANGUAGE_INSTRUCTION="pick up the lid by its handle and place it on the box"
+
 export TASK_NAME=panda_one_arm_drawer_cleanup
 export LANGUAGE_INSTRUCTION="pick the cup and open the drawer, then put the cup in the drawer and close the drawer"
 

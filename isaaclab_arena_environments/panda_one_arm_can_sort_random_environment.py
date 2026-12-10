@@ -129,7 +129,7 @@ class PandaOneArmCanSortRandomEnvironment(ArenaEnvironmentFactory[PandaOneArmCan
             prim_path="{ENV_REGEX_NS}/PackingTable",
             object_type=ObjectType.BASE,
             spawner_cfg=sim_utils.CuboidCfg(
-                size=(0.90, 0.78, _TABLE_HEIGHT),
+                size=(2.0, 0.8, _TABLE_HEIGHT),
                 collision_props=sim_utils.CollisionPropertiesCfg(),
                 visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.42, 0.34, 0.27)),
             ),
