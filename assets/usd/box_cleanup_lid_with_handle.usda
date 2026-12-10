@@ -8,24 +8,21 @@
 
 def Xform "box_cleanup_lid" (
     prepend references = @./box_cleanup_lid.usd@
+    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
 )
 {
+    # Put the single rigid body on the same prim Arena positions at spawn and reset.
+    # Physics computes the center of mass and inertia from the lid and handle colliders.
+    float physics:mass = 0.30
     # The referenced lid's extents hint does not include the handle.
     float3[] extentsHint = None
 
     over "Geometry"
     {
         over "box_cleanup_lid" (
-            delete apiSchemas = ["PhysicsArticulationRootAPI", "NewtonArticulationRootAPI"]
+            delete apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsArticulationRootAPI", "NewtonArticulationRootAPI"]
         )
         {
-            # One body for the lid and all handle colliders. Let physics recompute
-            # its center of mass and inertia with the handle included.
-            float physics:mass = 0.30
-            point3f physics:centerOfMass = None
-            float3 physics:diagonalInertia = None
-            quatf physics:principalAxes = None
-
             def Xform "DrawerHandle" (
                 prepend apiSchemas = ["MaterialBindingAPI"]
             )

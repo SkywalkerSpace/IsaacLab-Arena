@@ -42,13 +42,17 @@ def _test_box_lid_mimic_and_recorder(simulation_app):
             ("box", None),
         ]
         assert not obs["subtask_terms"]["lid_lifted"].item()
+        lid_height = env.scene["lid"].data.root_link_pos_w.torch[:, 2] - env.scene.env_origins[:, 2]
+        # The tabletop is at 1 m, and the scaled lid extends 18 mm below its origin.
+        torch.testing.assert_close(lid_height, torch.full_like(lid_height, 1.021), atol=0.005, rtol=0.0)
 
         stage = sim_utils.get_current_stage()
         (lid_path,) = sim_utils.find_matching_prim_paths(env.scene["lid"].cfg.prim_path)
         lid_prims = Usd.PrimRange(stage.GetPrimAtPath(lid_path))
         (lid_body,) = (prim for prim in lid_prims if prim.HasAPI(UsdPhysics.RigidBodyAPI))
+        assert lid_body.GetPath().pathString == lid_path
         for name in ("Grip", "LeftPost", "RightPost"):
-            collider = stage.GetPrimAtPath(lid_body.GetPath().AppendPath(f"DrawerHandle/{name}"))
+            collider = stage.GetPrimAtPath(lid_body.GetPath().AppendPath(f"Geometry/box_cleanup_lid/DrawerHandle/{name}"))
             assert collider and collider.HasAPI(UsdPhysics.CollisionAPI)
         (box_path,) = sim_utils.find_matching_prim_paths(env.scene["box"].cfg.prim_path)
         (box_body,) = (
