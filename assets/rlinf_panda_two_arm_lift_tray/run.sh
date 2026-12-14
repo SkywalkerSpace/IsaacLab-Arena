@@ -75,5 +75,6 @@ if [[ "$mode" == check ]]; then
 fi
 
 cd -- "$lab"
-exec "$python" -m isaaclab "$mode" --rl_library rlinf \
+# Use the console entry point with the same Python as preflight; not all versions have isaaclab.__main__.
+exec "$python" -c 'from isaaclab.cli import cli; cli()' "$mode" --rl_library rlinf \
     --config_path "$here" --config_name isaaclab_ppo_gr00t_n1d6_panda_two_arm_lift_tray "$@"
