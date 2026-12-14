@@ -30,7 +30,6 @@ from isaaclab_arena.utils.multiprocess import get_local_rank, get_world_size
 from isaaclab_arena.utils.timer import Timer
 from isaaclab_arena.video.video_recording import VideoRecordingCfg, timestamped_run_dir, wrap_env_for_video
 from isaaclab_arena.visualization.report import build_report, serve_until_ctrl_c
-from isaaclab_arena_environments.cli import get_arena_builder_from_cli, get_isaaclab_arena_environments_cli_parser
 
 if TYPE_CHECKING:
     import torch
@@ -248,6 +247,8 @@ def rollout_policy(
 
 def list_variations(args_parser: argparse.ArgumentParser) -> None:
     """Print the Hydra-configurable variations for the selected environment."""
+    from isaaclab_arena_environments.cli import get_arena_builder_from_cli, get_isaaclab_arena_environments_cli_parser
+
     args_parser = get_isaaclab_arena_environments_cli_parser(args_parser)
     args_cli, hydra_overrides = args_parser.parse_known_args()
     assert_hydra_overrides(hydra_overrides, args_parser)
@@ -275,6 +276,8 @@ def main():
         args_cli.enable_cameras = True
 
     with SimulationAppContext(args_cli):
+        # Environment registration can load USD; let Kit initialize its bindings first.
+        from isaaclab_arena_environments.cli import get_arena_builder_from_cli, get_isaaclab_arena_environments_cli_parser
 
         # Configure RTX before creating the environment so rendering uses settings
         # that do not depend on NGX/DLSS.
