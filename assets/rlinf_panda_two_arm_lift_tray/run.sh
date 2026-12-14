@@ -10,6 +10,7 @@ usage() {
     printf '%s\n' \
         'Usage: bash run.sh {check|play|train} /path/to/panda-two-arm-lift-tray-sft-checkpoint [IsaacLab flags]' \
         'Optional: LAB_ROOT, GROOT_ROOT, PYTHON_BIN, ARENA_RLINF_PROCESSOR_PATH.' \
+        'Python selection: PYTHON_BIN, then the active virtualenv, then IsaacLab/.venv/bin/python.' \
         'For checkpoints: ARENA_RLINF_EVAL_WEIGHTS (play) or ARENA_RLINF_RESUME_DIR (train).' \
         'For evaluation length: ARENA_RLINF_EVAL_ROLLOUTS (number of rollout windows).' \
         'Task options: ARENA_RLINF_INSTRUCTION (match SFT), ARENA_RLINF_RANDOMIZE (true/false).'
@@ -44,11 +45,20 @@ if [[ "$mode" == train && -n ${ARENA_RLINF_EVAL_WEIGHTS:-} ]] || \
     exit 2
 fi
 
+if [[ -z "$model" ]]; then
+    printf '%s\n' 'Empty SFT checkpoint path. Set SFT to the checkpoint directory and pass it as the second argument.' >&2
+    exit 2
+fi
+if [[ ! -f "$model/config.json" ]]; then
+    printf 'SFT checkpoint config not found: %s\n' "$model/config.json" >&2
+    exit 2
+fi
+model=$(CDPATH= cd -- "$model" && pwd)
+
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 arena=$(cd -- "$here/../.." && pwd)
 lab=$(cd -- "${LAB_ROOT:-$arena/../IsaacLab}" && pwd)
-python=${PYTHON_BIN:-$lab/.venv/bin/python}
-model=$(cd -- "$model" && pwd)
+python=${PYTHON_BIN:-${VIRTUAL_ENV:-$lab/.venv}/bin/python}
 export ARENA_RLINF_MODEL_PATH="$model"
 export ARENA_RLINF_PROCESSOR_PATH
 ARENA_RLINF_PROCESSOR_PATH=$(cd -- "${ARENA_RLINF_PROCESSOR_PATH:-$model}" && pwd)

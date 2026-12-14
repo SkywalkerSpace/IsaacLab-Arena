@@ -110,7 +110,7 @@ actor:
     embodiment_tag: new_embodiment
     obs_converter_type: arena_sharpa_panda_dual_arm
     action_dim: 46
-    # Keep the checkpoint's native 16-step prediction horizon; execute only the first target.
+    # Keep the checkpoint's native prediction horizon; execute only the first decoded target.
     num_action_chunks: 1
     denoising_steps: 4
     add_value_head: true

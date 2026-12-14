@@ -8,7 +8,7 @@
 import json
 import os
 import sys
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from panda_two_arm_lift_tray_rlinf import ACTION_DIM, CAMERAS, CONVERTER, JOINTS, LANGUAGE_KEY, TASK_ID, register
@@ -41,8 +41,17 @@ def check_checkpoint(model: Path, processor: Path) -> None:
     for modality, keys in expected_keys.items():
         if modalities[modality]["modality_keys"] != keys:
             raise ValueError(f"Panda checkpoint {modality} keys must be {keys}")
-    if modalities["action"]["delta_indices"] != list(range(16)) or config.get("action_horizon") != 16:
-        raise ValueError("Panda checkpoint must predict a native 16-step action horizon")
+    expected_indices = list(range(16))
+    action_horizon = config.get("action_horizon", "<missing>")
+    delta_indices = modalities["action"].get("delta_indices", "<missing>")
+    # RLinf samples the native model horizon; GR00T decodes only the processor's prefix.
+    if not isinstance(action_horizon, int) or action_horizon < len(expected_indices) or delta_indices != expected_indices:
+        raise ValueError(
+            "Panda RLinf requires a model horizon that covers the processor's 16-step action window.\n"
+            f"  {model / 'config.json'}: action_horizon={action_horizon!r} (expected an integer >= 16)\n"
+            f"  {processor / 'processor_config.json'}: {EMBODIMENT_TAG}.action.delta_indices="
+            f"{delta_indices!r} (expected {expected_indices})"
+        )
     action_configs = modalities["action"]["action_configs"]
     if len(action_configs) != len(joints) or any(item["rep"] != "relative" for item in action_configs):
         raise ValueError("Panda checkpoint must use relative joint actions for all four joint groups")
@@ -55,7 +64,14 @@ def check_checkpoint(model: Path, processor: Path) -> None:
 def main() -> None:
     if sys.platform != "linux" or sys.version_info[:2] != (3, 12):
         raise RuntimeError("Use the IsaacLab Python 3.12 environment on Linux with an NVIDIA GPU")
-    if version("rlinf") != "0.3.0":
+    try:
+        rlinf_version = version("rlinf")
+    except PackageNotFoundError:
+        sys.exit(
+            f"RLinf 0.3.0 is not installed for {sys.executable}. "
+            "Activate the Isaac Lab environment with RLinf installed or set PYTHON_BIN to its Python executable."
+        )
+    if rlinf_version != "0.3.0":
         raise RuntimeError("This adapter targets the RLinf 0.3.0 release (not IsaacLab's 0.2.0dev2 pin)")
 
     import torch
