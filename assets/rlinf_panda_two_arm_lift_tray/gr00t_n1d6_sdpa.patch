@@ -1,0 +1,91 @@
+--- a/gr00t/model/modules/nvidia/Eagle-Block2A-2B-v2/config.json
++++ b/gr00t/model/modules/nvidia/Eagle-Block2A-2B-v2/config.json
+@@ -1,5 +1,5 @@
+ {
+-  "_attn_implementation": "flash_attention_2",
++  "_attn_implementation": "sdpa",
+   "_commit_hash": "950beaa7db5649958a88c9565837d32e3e6a7543",
+   "architectures": [
+     "Eagle3_VLForConditionalGeneration"
+--- a/gr00t/model/modules/nvidia/Eagle-Block2A-2B-v2/modeling_eagle3_vl.py
++++ b/gr00t/model/modules/nvidia/Eagle-Block2A-2B-v2/modeling_eagle3_vl.py
+@@ -93,10 +93,10 @@
+             if config.vision_config.model_type == 'intern_vit_6b':
+                 self.vision_model = InternVisionModel(config.vision_config)
+             elif config.vision_config.model_type == 'siglip_vision_model':
+-                config.vision_config._attn_implementation = 'flash_attention_2'
++                config.vision_config._attn_implementation = config._attn_implementation
+                 self.vision_model = SiglipVisionModel(config.vision_config)
+             elif config.vision_config.model_type == 'siglip2_vision_model':
+-                config.vision_config._attn_implementation = 'flash_attention_2'
++                config.vision_config._attn_implementation = config._attn_implementation
+                 self.vision_model = Siglip2VisionModel(config.vision_config)
+             elif config.vision_config.model_type == 'radio':
+                 self.vision_model = RADIOModel(config.vision_config)
+@@ -109,10 +109,10 @@
+             elif config.text_config.architectures[0] == 'Phi3ForCausalLM':
+                 self.language_model = Phi3ForCausalLM(config.text_config)
+             elif config.text_config.architectures[0] == 'Qwen2ForCausalLM':
+-                assert config.text_config._attn_implementation == 'flash_attention_2', f"Qwen2 must use flash_attention_2 but got {config.text_config._attn_implementation}"
++                config.text_config._attn_implementation = config._attn_implementation
+                 self.language_model = Qwen2ForCausalLM(config.text_config)
+             elif config.text_config.architectures[0] == 'Qwen3ForCausalLM':
+-                assert config.text_config._attn_implementation == 'flash_attention_2', f"Qwen3 must use flash_attention_2 but got {config.text_config._attn_implementation}"
++                config.text_config._attn_implementation = config._attn_implementation
+                 self.language_model = Qwen3ForCausalLM(config.text_config)
+             else:
+                 raise NotImplementedError(f'{config.text_config.architectures[0]} is not implemented.')
+--- a/gr00t/model/modules/nvidia/Eagle-Block2A-2B-v2/modeling_siglip2.py
++++ b/gr00t/model/modules/nvidia/Eagle-Block2A-2B-v2/modeling_siglip2.py
+@@ -838,18 +838,39 @@
+                 mapper[win_meta['img_idx']]  += win_meta['win_hw'][0] * win_meta['win_hw'][1]
+             seq_len_list = [mapper[i] for i in range(len(mapper))]
+ 
+-        attention_mask = None
+-        attn_output, attn_weights = attention_interface(
+-            self,
+-            queries,
+-            keys,
+-            values,
+-            attention_mask,
+-            is_causal=self.is_causal,
+-            scaling=self.scale,
+-            dropout=0.0 if not self.training else self.dropout,
+-            seq_len_list=seq_len_list,
+-        )
++        if self.config._attn_implementation == "sdpa":
++            # Packed FlashAttention isolates each image/window using cu_seqlens.
++            # Split before SDPA to keep the same boundaries without a dense mask.
++            outputs = []
++            offset = 0
++            for length in seq_len_list:
++                segment = slice(offset, offset + length)
++                outputs.append(
++                    F.scaled_dot_product_attention(
++                        queries[:, :, segment],
++                        keys[:, :, segment],
++                        values[:, :, segment],
++                        dropout_p=self.dropout if self.training else 0.0,
++                        is_causal=self.is_causal,
++                        scale=self.scale,
++                    )
++                )
++                offset += length
++            attn_output = torch.cat(outputs, dim=2).transpose(1, 2)
++            attn_weights = None
++        else:
++            attention_mask = None
++            attn_output, attn_weights = attention_interface(
++                self,
++                queries,
++                keys,
++                values,
++                attention_mask,
++                is_causal=self.is_causal,
++                scaling=self.scale,
++                dropout=0.0 if not self.training else self.dropout,
++                seq_len_list=seq_len_list,
++            )
+         attn_output = attn_output.reshape(batch_size, seq_length, embed_dim).contiguous()
+         attn_output = self.out_proj(attn_output)
+ 

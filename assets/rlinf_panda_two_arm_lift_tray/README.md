@@ -74,3 +74,22 @@ CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT"
 
 这两项版本有意覆盖 Arena/Isaac Lab 锁定的新版依赖，不替换 RLinf 或 PyTorch。
 不要在修复后对同一个环境执行 `uv sync`；它可能恢复锁文件中的版本。
+
+### 不安装 FlashAttention 2
+
+固定的 Isaac-GR00T `e29d8fc` 会在 Eagle3 主干中强制使用 FlashAttention 2。可以选择应用本目录的
+[`gr00t_n1d6_sdpa.patch`](gr00t_n1d6_sdpa.patch)，用 PyTorch SDPA 替代；补丁会保留 SigLIP2
+各图像和窗口之间的注意力边界。不需要修改 SFT 检查点，也不需要改 Hugging Face 缓存。
+从 Arena 仓库根目录运行；如果使用独立的 Isaac-GR00T checkout，把 `GROOT_ROOT` 改为该目录：
+
+```bash
+export GROOT_ROOT="$PWD/submodules/Isaac-GR00T"
+patch_file="$PWD/assets/rlinf_panda_two_arm_lift_tray/gr00t_n1d6_sdpa.patch"
+git -C "$GROOT_ROOT" apply --check "$patch_file" && git -C "$GROOT_ROOT" apply "$patch_file"
+cd assets/rlinf_panda_two_arm_lift_tray
+CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT"
+# 同一补丁也用于 train。
+```
+
+这会修改 `GROOT_ROOT` 下的 GR00T 源码，建议用本任务专用的 checkout。可用
+`git -C "$GROOT_ROOT" apply -R "$patch_file"` 撤销。SDPA 的速度和显存峰值可能与 FlashAttention 2 不同。
