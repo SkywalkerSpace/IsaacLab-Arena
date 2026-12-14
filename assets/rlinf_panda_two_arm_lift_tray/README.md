@@ -16,9 +16,9 @@
 cd assets/rlinf_panda_two_arm_lift_tray
 SFT=../../models/panda_two_arm_lift_tray_100/checkpoint-50000/
 
-bash run.sh check "$SFT"  # 检查运行环境、模型和任务配置，不启动训练或评估
-bash run.sh play  "$SFT"  # 评估 SFT 策略
-bash run.sh train "$SFT"  # 从 SFT 检查点开始 PPO 训练
+CUDA_VISIBLE_DEVICES=3 bash run.sh check "$SFT"  # 检查运行环境、模型和任务配置，不启动训练或评估
+CUDA_VISIBLE_DEVICES=3 bash run.sh play  "$SFT"  # 评估 SFT 策略
+CUDA_VISIBLE_DEVICES=3 bash run.sh train "$SFT"  # 从 SFT 检查点开始 PPO 训练
 ```
 
 ## 使用 RLinf 检查点
