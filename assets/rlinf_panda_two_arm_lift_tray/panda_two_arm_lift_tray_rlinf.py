@@ -10,13 +10,53 @@ from functools import partial
 import numpy as np
 import torch
 
-from isaaclab_arena.utils.sharpa_schema import CAMERA_VIDEO_KEYS, JOINT_FEATURE_GROUPS, LANGUAGE_KEY
+from isaaclab_arena.utils.sharpa_schema import (
+    CAMERA_VIDEO_KEYS,
+    JOINT_ACTION_TERMS,
+    JOINT_FEATURE_GROUPS,
+    LANGUAGE_KEY,
+    SIDES,
+)
 
 TASK_ID = "panda_two_arm_lift_tray"
 CONVERTER = "arena_sharpa_panda_dual_arm"
 CAMERAS = tuple((f"{name}_rgb", key) for name, key in CAMERA_VIDEO_KEYS.items())
 JOINTS = tuple(JOINT_FEATURE_GROUPS.items())
 ACTION_DIM = sum(size for _, size in JOINTS)
+ACTION_HORIZON = 16
+JOINT_TERM_WIDTHS = {
+    term: JOINT_FEATURE_GROUPS[f"{side}_arm_joints"] + JOINT_FEATURE_GROUPS[f"{side}_hand_joints"]
+    for side, term in zip(SIDES, JOINT_ACTION_TERMS, strict=True)
+}
+
+
+class _CanonicalJointEnv:
+    """Expose model-order actions to RLinf's simulator subprocess."""
+
+    def __init__(self, env):
+        self._env = env
+        manager = env.action_manager
+        terms = {name: manager.get_term(name).action_dim for name in manager.active_terms}
+        if terms != JOINT_TERM_WIDTHS or manager.total_action_dim != ACTION_DIM:
+            raise ValueError(f"Expected Panda joint action terms {JOINT_TERM_WIDTHS}; got {terms}")
+        self._term_order = tuple(terms)
+
+    @property
+    def device(self):
+        return self._env.device
+
+    def reset(self, **kwargs):
+        return self._env.reset(**kwargs)
+
+    def close(self):
+        return self._env.close()
+
+    def step(self, actions):
+        if self._term_order != JOINT_ACTION_TERMS:
+            blocks = actions.split(tuple(JOINT_TERM_WIDTHS.values()), dim=-1)
+            by_term = dict(zip(JOINT_ACTION_TERMS, blocks, strict=True))
+            actions = torch.cat([by_term[term] for term in self._term_order], dim=-1)
+        return self._env.step(actions)
 
 
 def pack_observations(obs: dict, instruction: str) -> dict:
@@ -63,7 +103,10 @@ def convert_actions(actions: dict, chunk_size: int = 1) -> np.ndarray:
         if parts and value.shape[:2] != parts[0].shape[:2]:
             raise ValueError("Arm and hand action batches and horizons must match")
         parts.append(value)
-    return np.concatenate([value[:, :chunk_size] for value in parts], axis=-1, dtype=np.float32)
+    targets = np.concatenate([value[:, :chunk_size] for value in parts], axis=-1, dtype=np.float32)
+    if not np.isfinite(targets).all():
+        raise ValueError("GR00T decoded a non-finite joint target")
+    return targets
 
 
 def success_reward(env):
@@ -120,7 +163,7 @@ def _make_sim(num_envs: int, seed: int, randomize: bool, instruction: str, camer
         cfg.rewards = RewardsCfg()
         cfg.compute_final_obs = True
         env = builder.make_registered(env_cfg=cfg, env_kwargs=kwargs, render_mode="rgb_array").unwrapped
-        return env, launcher.app
+        return _CanonicalJointEnv(env), launcher.app
     except Exception:
         launcher.app.close()
         raise
@@ -169,11 +212,55 @@ def _env_class():
             return obs, reward, terminated, truncated, info
 
         def chunk_step(self, chunk_actions):
-            # One executed action per query keeps a predicted chunk from crossing an autoreset.
-            if chunk_actions.shape != (self.num_envs, 1, ACTION_DIM):
-                raise ValueError(f"Expected actions shaped [{self.num_envs}, 1, {ACTION_DIM}]")
-            obs, reward, terminated, truncated, info = self.step(chunk_actions[:, 0])
-            return [obs], reward[:, None], terminated[:, None], truncated[:, None], [info]
+            steps = self.cfg.action_steps
+            if chunk_actions.shape != (self.num_envs, steps, ACTION_DIM):
+                raise ValueError(f"Expected actions shaped [{self.num_envs}, {steps}, {ACTION_DIM}]")
+            if steps == 1:
+                obs, reward, terminated, truncated, info = self.step(chunk_actions[:, 0])
+                return [obs], reward[:, None], terminated[:, None], truncated[:, None], [info]
+
+            # RLinf 0.3.0 eval consumes the last observation/info and last done column.
+            # Keep each slot's first terminal snapshot, even if it ended mid-chunk.
+            chunk_actions = chunk_actions.to(self.device)
+            rewards = chunk_actions.new_zeros((self.num_envs, steps))
+            terminations = torch.zeros_like(rewards, dtype=torch.bool)
+            truncations = torch.zeros_like(terminations)
+            done = torch.zeros_like(terminations[:, 0])
+            hold = torch.zeros_like(chunk_actions[:, 0])
+            final_info = None
+            video_frames = []
+            for index in range(steps):
+                actions = torch.where(done[:, None], hold, chunk_actions[:, index])
+                obs, reward, terminated, truncated, info = self.step(actions)
+                rewards[:, index] = reward.masked_fill(done, 0)
+                newly_done = (terminated | truncated) & ~done
+                terminations[:, -1] |= terminated & newly_done
+                truncations[:, -1] |= truncated & newly_done
+                if newly_done.any():
+                    hold[newly_done] = obs["states"][newly_done]
+                    if final_info is None:
+                        final_info = info
+                        # The simulator owns the tensors received over IPC.
+                        final_obs = final_info["final_observation"]
+                        for key in ("main_images", "extra_view_images", "states"):
+                            final_obs[key] = final_obs[key].clone()
+                    else:
+                        # The prompt is shared and immutable; only merge per-slot tensors.
+                        for key in ("main_images", "extra_view_images", "states"):
+                            final_obs[key][newly_done] = info["final_observation"][key][newly_done]
+                        for key, value in info["final_info"]["episode"].items():
+                            final_info["final_info"]["episode"][key][newly_done] = value[newly_done]
+                    done |= newly_done
+                    if done.all():
+                        break
+                if self.cfg.video_cfg.save_video and index + 1 < steps:
+                    # Record each control tick without retaining all four GPU views.
+                    video_frames.append({"main_images": obs["main_images"].cpu()})
+            if final_info is not None:
+                for key in ("_final_info", "_final_observation", "_elapsed_steps"):
+                    final_info[key] = done
+            last_info = final_info if final_info is not None else info
+            return [*video_frames, obs], rewards, terminations, truncations, [{} for _ in video_frames] + [last_info]
 
     return PandaTwoArmLiftTrayEnv
 

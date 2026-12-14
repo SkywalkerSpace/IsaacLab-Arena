@@ -73,6 +73,7 @@ env:
     max_episode_steps: 512
     max_steps_per_rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_TRAIN_STEPS,512}}
     camera_size: ${oc.decode:${oc.env:ARENA_RLINF_CAMERA_SIZE,512}}
+    action_steps: ${actor.model.num_action_chunks}
     randomize_object_poses: ${oc.decode:${oc.env:ARENA_RLINF_RANDOMIZE,true}}
     video_cfg:
       save_video: false
@@ -113,8 +114,8 @@ actor:
     embodiment_tag: new_embodiment
     obs_converter_type: arena_sharpa_panda_dual_arm
     action_dim: 46
-    # Keep the checkpoint's native prediction horizon; execute only the first decoded target.
-    num_action_chunks: 1
+    # The launcher selects the executed prefix; this does not change the native prediction horizon.
+    num_action_chunks: ${oc.decode:${oc.env:ARENA_RLINF_ACTION_STEPS,1}}
     denoising_steps: 4
     add_value_head: true
     no_split_modules:

@@ -11,7 +11,16 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from panda_two_arm_lift_tray_rlinf import ACTION_DIM, CAMERAS, CONVERTER, JOINTS, LANGUAGE_KEY, TASK_ID, register
+from panda_two_arm_lift_tray_rlinf import (
+    ACTION_DIM,
+    ACTION_HORIZON,
+    CAMERAS,
+    CONVERTER,
+    JOINTS,
+    LANGUAGE_KEY,
+    TASK_ID,
+    register,
+)
 
 CONFIG_NAME = "isaaclab_ppo_gr00t_n1d6_panda_two_arm_lift_tray"
 EMBODIMENT_TAG = "new_embodiment"
@@ -28,8 +37,8 @@ def check_checkpoint(model: Path, processor: Path) -> None:
         raise ValueError(f"No Hugging Face model weights found in {model}")
     processor_config = json.loads((processor / "processor_config.json").read_text())["processor_kwargs"]
     for key in ("max_state_dim", "max_action_dim"):
-        if processor_config.get(key, 0) < ACTION_DIM:
-            raise ValueError(f"Dual-arm processor {key} must be at least {ACTION_DIM}")
+        if processor_config.get(key) != config[key]:
+            raise ValueError(f"Dual-arm processor {key} must match the model ({config[key]})")
     modalities = processor_config["modality_configs"][EMBODIMENT_TAG]
     joints = [key for key, _ in JOINTS]
     expected_keys = {
@@ -41,14 +50,17 @@ def check_checkpoint(model: Path, processor: Path) -> None:
     for modality, keys in expected_keys.items():
         if modalities[modality]["modality_keys"] != keys:
             raise ValueError(f"Panda checkpoint {modality} keys must be {keys}")
-    expected_indices = list(range(16))
+        if modality != "action" and modalities[modality].get("delta_indices") != [0]:
+            raise ValueError(f"Panda checkpoint {modality} must use only the current observation (delta_indices=[0])")
+    expected_indices = list(range(ACTION_HORIZON))
     action_horizon = config.get("action_horizon", "<missing>")
     delta_indices = modalities["action"].get("delta_indices", "<missing>")
     # RLinf samples the native model horizon; GR00T decodes only the processor's prefix.
     if not isinstance(action_horizon, int) or action_horizon < len(expected_indices) or delta_indices != expected_indices:
         raise ValueError(
             "Panda RLinf requires a model horizon that covers the processor's 16-step action window.\n"
-            f"  {model / 'config.json'}: action_horizon={action_horizon!r} (expected an integer >= 16)\n"
+            f"  {model / 'config.json'}: action_horizon={action_horizon!r} "
+            f"(expected an integer >= {ACTION_HORIZON})\n"
             f"  {processor / 'processor_config.json'}: {EMBODIMENT_TAG}.action.delta_indices="
             f"{delta_indices!r} (expected {expected_indices})"
         )
@@ -57,9 +69,16 @@ def check_checkpoint(model: Path, processor: Path) -> None:
         raise ValueError(f"{processor / 'processor_config.json'}: expected one action config per joint group: {joints}")
     # GR00T N1.6 saves enum names, not their lowercase values, and loads them by name.
     for joint, action_config in zip(joints, action_configs, strict=True):
-        rep = action_config.get("rep") if isinstance(action_config, dict) else None
-        if rep != "RELATIVE":
-            raise ValueError(f"{processor / 'processor_config.json'}: {joint} has rep={rep!r}; expected 'RELATIVE'")
+        expected = {"rep": "RELATIVE", "type": "NON_EEF", "format": "DEFAULT"}
+        if (
+            not isinstance(action_config, dict)
+            or any(action_config.get(key) != value for key, value in expected.items())
+            or action_config.get("state_key") not in (None, joint)
+        ):
+            raise ValueError(
+                f"{processor / 'processor_config.json'}: {joint} must be a relative joint action "
+                f"({expected}) referenced to its own measured state; got {action_config!r}"
+            )
     if processor_config.get("use_relative_action") is not True:
         raise ValueError(f"{processor / 'processor_config.json'}: processor_kwargs.use_relative_action must be true")
     for name in ("statistics.json", "embodiment_id.json"):

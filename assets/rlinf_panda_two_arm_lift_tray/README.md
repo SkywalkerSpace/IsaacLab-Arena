@@ -5,7 +5,7 @@
 ## 准备
 
 - 在 Linux 环境中运行，需要支持 CUDA BF16 的 NVIDIA GPU，以及装有 **RLinf 0.3.0** 的 Isaac Lab Python 3.12 环境。
-- 准备此任务的 GR00T N1.6 SFT 检查点目录（含 `config.json` 和模型权重）。处理器文件默认也在该目录；如果单独存放，设置 `ARENA_RLINF_PROCESSOR_PATH` 指向与该检查点配套的目录。模型的 `action_horizon` 可以大于 16（例如 50）；处理器的动作索引仍需为 `0` 到 `15`，四组关节动作的 `rep` 均为 `RELATIVE`，且 `use_relative_action` 为 `true`。这些是训练时保存的配置，不要手动修改检查点文件来通过预检。
+- 准备此任务的 GR00T N1.6 SFT 检查点目录（含 `config.json` 和模型权重）。处理器文件默认也在该目录；如果单独存放，设置 `ARENA_RLINF_PROCESSOR_PATH` 指向与该检查点配套的目录。模型的 `action_horizon` 可以大于 16（例如 50）；处理器的动作索引仍需为 `0` 到 `15`，四组动作均为 `RELATIVE / NON_EEF / DEFAULT`，各自以同组实测关节为基准，且 `use_relative_action` 为 `true`。这些是训练时保存的配置，不要手动修改检查点文件来通过预检。
 - 脚本默认在 Arena 仓库旁寻找 `IsaacLab`，可用 `LAB_ROOT` 指定其他位置。Python 按 `PYTHON_BIN` → 已激活的虚拟环境（`VIRTUAL_ENV`）→ `IsaacLab/.venv/bin/python` 的顺序选择。如需从源码导入 GR00T，可设置 `GROOT_ROOT`。
 
 ## 快速开始
@@ -21,6 +21,19 @@ CUDA_VISIBLE_DEVICES=3 bash run.sh play  "$SFT"  # 评估 SFT 策略
 CUDA_VISIBLE_DEVICES=3 bash run.sh train "$SFT"  # 主实验：从 SFT 开始跑 50 次 PPO 迭代
 ```
 
+## 对齐 Arena SFT 与 RLinf play
+
+`play` 默认每次推理后连续执行 16 帧，与 `assets/command_panda.sh evaluate` 的默认执行节奏一致。GR00T 处理器已将相对动作还原为绝对弧度目标；桥接层不再叠加当前角度，只将模型的左臂 7、左手 16、右臂 7、右手 16 按仿真器实际动作项顺序提交。若某个环境在 chunk 中提前结束，剩余旧目标会丢弃；并行时，该环境保持重置关节位姿，直到其他环境执行完当前 chunk。
+
+先用同一个已在 Arena 验证成功的 SFT 检查点看视频，再用 `ARENA_RLINF_PLAY_ACTION_STEPS=1` 做单步重规划对照：
+
+```bash
+CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT" --num_envs 1 --video
+ARENA_RLINF_PLAY_ACTION_STEPS=1 CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT" --num_envs 1 --video
+```
+
+与 Arena 对照时，两边还要使用相同的物体随机化、任务指令和超时。`command_panda.sh evaluate` 的脚本默认超时为 30 秒；可设 `EPISODE_LENGTH_S=10 EVAL_SEED=43` 与 RLinf 的默认设置对齐。`train` 仍然每次推理只执行 1 帧，不改变 PPO 的采样和更新配置。
+
 ## 主实验：PPO 是否优于 SFT
 
 默认 **1 个训练环境 × 每轮 512 环境步 × 50 次 PPO 迭代 = 25,600 个采样步**，不是 25,600 个优化器步。
@@ -30,12 +43,13 @@ CUDA_VISIBLE_DEVICES=3 bash run.sh train "$SFT"  # 主实验：从 SFT 开始跑
 和 [RLinf 的 GR00T N1.6 PPO 示例](https://rlinf.readthedocs.io/zh-cn/latest/rst_source/examples/embodied/gr00t.html)，
 但不直接套用 LIBERO 的 `Step500`：这里的任务长度、并行环境数和每次推理实际执行的动作步数都不同。
 
-1. **先测 SFT 基线**。正式评估建议从 4 个并行环境、25 个窗口开始（先确认显存能承受），每个策略至少统计 100 个已结束 episode：
+1. **先测 SFT 基线**。正式 PPO 对比统一用训练时的单步执行节奏。建议从 4 个并行环境、25 个窗口开始（先确认显存能承受），每个策略至少统计 100 个已结束 episode：
 
    ```bash
    export CUDA_VISIBLE_DEVICES=3
    EVAL_ENVS=4
    EVAL_WINDOWS=25
+   export ARENA_RLINF_PLAY_ACTION_STEPS=1
    ARENA_RLINF_EVAL_ROLLOUTS="$EVAL_WINDOWS" bash run.sh play "$SFT" --num_envs "$EVAL_ENVS"
    ```
 
