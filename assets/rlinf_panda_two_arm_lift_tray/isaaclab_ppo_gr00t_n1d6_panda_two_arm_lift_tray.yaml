@@ -139,6 +139,8 @@ actor:
       detach_critic_input: true
       disable_dropout: true
       use_vlm_value: false
+      # RLinf 0.3.0 requires a pooling mode even when the critic also uses state features.
+      value_vlm_mode: mean_token
       padding_value: 1024
   optim:
     lr: 5.0e-6
