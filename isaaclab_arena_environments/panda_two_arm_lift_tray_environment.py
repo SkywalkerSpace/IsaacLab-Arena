@@ -124,7 +124,10 @@ class PandaTwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[PandaTwoArmLiftTray
         # The imported Panda USD stores each hand link directly under its articulation.
         return f"{{ENV_REGEX_NS}}/{side.title()}Arm/{side}_hand_C_MC"
 
-    def build(self, cfg: PandaTwoArmLiftTrayEnvironmentCfg) -> IsaacLabArenaEnvironment:
+    def build(
+        self, cfg: PandaTwoArmLiftTrayEnvironmentCfg, *, use_training_start_pose: bool | None = None
+    ) -> IsaacLabArenaEnvironment:
+        """Build lift-tray, optionally overriding the module's joint-mode start pose setting."""
         import isaaclab.envs.mdp as mdp
         import isaaclab.sim as sim_utils
         # import isaaclab.utils.math as pose_utils  # Used by the disabled tray-lift stage.
@@ -481,7 +484,9 @@ class PandaTwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[PandaTwoArmLiftTray
             teleop_device=teleop_device,
             env_cfg_callback=_configure_lift_tray,
         )
-        if USE_TRAINING_START_POSE and cfg.control_mode == "joint" and cfg.teleop_device is None:
+        if use_training_start_pose is None:
+            use_training_start_pose = USE_TRAINING_START_POSE
+        if use_training_start_pose and cfg.control_mode == "joint" and cfg.teleop_device is None:
             assert arena.embodiment is not None
             scene_cfg = arena.embodiment.scene_config
             for side, arm_cfg in (("left", scene_cfg.left_arm), ("right", scene_cfg.right_arm)):

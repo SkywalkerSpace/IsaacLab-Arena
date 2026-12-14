@@ -18,6 +18,9 @@ from isaaclab_arena.utils.sharpa_schema import (
     SIDES,
 )
 
+# Enable to start both arms at the Panda replay dataset's initial pose instead of home.
+USE_TRAINING_START_POSE = False
+
 TASK_ID = "panda_two_arm_lift_tray"
 CONVERTER = "arena_sharpa_panda_dual_arm"
 CAMERAS = tuple((f"{name}_rgb", key) for name, key in CAMERA_VIDEO_KEYS.items())
@@ -137,7 +140,8 @@ def _make_sim(num_envs: int, seed: int, randomize: bool, instruction: str, camer
                 enable_cameras=True,
                 randomize_object_poses=randomize,
                 randomization_seed=seed,
-            )
+            ),
+            use_training_start_pose=USE_TRAINING_START_POSE,
         )
         builder = ArenaEnvBuilder(
             arena,

@@ -32,7 +32,9 @@ CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT" --num_envs 1 --video
 ARENA_RLINF_PLAY_ACTION_STEPS=1 CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT" --num_envs 1 --video
 ```
 
-与 Arena 对照时，两边还要使用相同的物体随机化、任务指令和超时。`command_panda.sh evaluate` 的脚本默认超时为 30 秒；可设 `EPISODE_LENGTH_S=10 EVAL_SEED=43` 与 RLinf 的默认设置对齐。`train` 仍然每次推理只执行 1 帧，不改变 PPO 的采样和更新配置。
+RLinf 的 `play` 和 `train` 默认使用原始关节起始位姿。要使用 Panda 回放数据的双臂起始位姿，直接将 [`panda_two_arm_lift_tray_rlinf.py`](panda_two_arm_lift_tray_rlinf.py) 中的 `USE_TRAINING_START_POSE` 改为 `True`；没有命令行开关。
+
+与 Arena 对照时，两边还要使用相同的起始位姿、物体随机化、任务指令和超时。`command_panda.sh evaluate` 的脚本默认超时为 30 秒；可设 `EPISODE_LENGTH_S=10 EVAL_SEED=43` 与 RLinf 的默认设置对齐。`train` 仍然每次推理只执行 1 帧，不改变 PPO 的采样和更新配置。
 
 ## 主实验：PPO 是否优于 SFT
 
