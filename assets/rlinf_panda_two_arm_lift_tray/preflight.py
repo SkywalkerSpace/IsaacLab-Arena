@@ -52,9 +52,16 @@ def check_checkpoint(model: Path, processor: Path) -> None:
             f"  {processor / 'processor_config.json'}: {EMBODIMENT_TAG}.action.delta_indices="
             f"{delta_indices!r} (expected {expected_indices})"
         )
-    action_configs = modalities["action"]["action_configs"]
-    if len(action_configs) != len(joints) or any(item["rep"] != "relative" for item in action_configs):
-        raise ValueError("Panda checkpoint must use relative joint actions for all four joint groups")
+    action_configs = modalities["action"].get("action_configs")
+    if not isinstance(action_configs, list) or len(action_configs) != len(joints):
+        raise ValueError(f"{processor / 'processor_config.json'}: expected one action config per joint group: {joints}")
+    # GR00T N1.6 saves enum names, not their lowercase values, and loads them by name.
+    for joint, action_config in zip(joints, action_configs, strict=True):
+        rep = action_config.get("rep") if isinstance(action_config, dict) else None
+        if rep != "RELATIVE":
+            raise ValueError(f"{processor / 'processor_config.json'}: {joint} has rep={rep!r}; expected 'RELATIVE'")
+    if processor_config.get("use_relative_action") is not True:
+        raise ValueError(f"{processor / 'processor_config.json'}: processor_kwargs.use_relative_action must be true")
     for name in ("statistics.json", "embodiment_id.json"):
         content = json.loads((processor / name).read_text())
         if EMBODIMENT_TAG not in content:
