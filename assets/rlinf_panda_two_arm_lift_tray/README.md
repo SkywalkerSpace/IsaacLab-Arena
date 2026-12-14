@@ -21,6 +21,23 @@ CUDA_VISIBLE_DEVICES=3 bash run.sh play  "$SFT"  # 评估 SFT 策略
 CUDA_VISIBLE_DEVICES=3 bash run.sh train "$SFT"  # 从 SFT 检查点开始 PPO 训练
 ```
 
+## 单卡低显存配置
+
+`play` 和 `train` 都使用单 GPU 渲染，保留四路 RGB，相机渲染默认从 512×512 降到 384×384。
+这减少了渲染和原始图像缓冲区的大小，不修改检查点的视觉处理器。需要进一步减少渲染开销时，
+可设置 `ARENA_RLINF_CAMERA_SIZE=256`；要按原始分辨率评估策略时，用 `ARENA_RLINF_CAMERA_SIZE=512`。
+降低分辨率可能影响策略表现。
+
+训练默认使用 1 个环境、每个 rollout 窗口 256 步，另启用梯度检查点（降低激活显存，但增加计算）。
+BF16、actor/rollout offload、micro batch 1 和 global batch 8 不变。
+可用 `ARENA_RLINF_TRAIN_ENVS=2`、`ARENA_RLINF_TRAIN_STEPS=512` 恢复原采样设置；
+需要排查梯度检查点时，可用 `ARENA_RLINF_GRAD_CHECKPOINTING=false` 单独关闭。
+训练窗口缩短不会改变任务的 episode 超时，也不影响评估窗口（仍为 512 步）。这些设置不保证显存上限。
+
+如果日志提示 `/tmp/ray` 所在文件系统超过 95%，这是磁盘而不是显存。先用
+`df -h /tmp /dev/shm /path/to/scratch` 检查挂载，再在启动新的本地 Ray 实例前，将 `RAY_TMPDIR`
+设为低于 95% 且有足够空间的可写挂载下的目录。已有的 Ray 实例不会迁移到新目录。
+
 ## 使用 RLinf 检查点
 
 评估 RLinf 训练后的权重，或恢复训练时，第二个参数仍然是原始 SFT 检查点：
@@ -41,3 +58,19 @@ PYTHON_BIN="$(command -v python)"
 uv pip show --python "$PYTHON_BIN" rlinf
 PYTHON_BIN="$PYTHON_BIN" bash run.sh check "$SFT"
 ```
+
+### Eagle 配置与 Transformers 版本冲突
+
+如果预检提示 Eagle 不兼容，或 rollout worker 报 `Eagle3_VLConfig` 缺少 `_attn_implementation_autoset`，
+请在专用于本任务的 Python 环境中使用当前固定的 Isaac-GR00T N1.6 源码要求的 `transformers==4.51.3`：
+
+```bash
+# 将路径改为 run.sh 实际使用的 Python；不要改动共享环境。
+export PYTHON_BIN=/path/to/rlinf-venv/bin/python
+uv pip install --python "$PYTHON_BIN" --no-deps 'transformers==4.51.3' 'tokenizers>=0.21,<0.22'
+CUDA_VISIBLE_DEVICES=3 bash run.sh check "$SFT"
+CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT"
+```
+
+这两项版本有意覆盖 Arena/Isaac Lab 锁定的新版依赖，不替换 RLinf 或 PyTorch。
+不要在修复后对同一个环境执行 `uv sync`；它可能恢复锁文件中的版本。

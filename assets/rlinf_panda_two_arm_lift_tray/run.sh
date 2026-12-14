@@ -14,6 +14,8 @@ usage() {
         'Python selection: PYTHON_BIN, then the active virtualenv, then IsaacLab/.venv/bin/python.' \
         'For checkpoints: ARENA_RLINF_EVAL_WEIGHTS (play) or ARENA_RLINF_RESUME_DIR (train).' \
         'For evaluation length: ARENA_RLINF_EVAL_ROLLOUTS (number of rollout windows).' \
+        'Memory: ARENA_RLINF_CAMERA_SIZE (default: 384 px), ARENA_RLINF_TRAIN_ENVS (1), ARENA_RLINF_TRAIN_STEPS (256).' \
+        'Training: ARENA_RLINF_GRAD_CHECKPOINTING (true/false, default: true).' \
         'Task options: ARENA_RLINF_INSTRUCTION (match SFT), ARENA_RLINF_RANDOMIZE (true/false).'
 }
 

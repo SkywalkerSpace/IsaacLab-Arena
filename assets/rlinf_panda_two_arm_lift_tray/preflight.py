@@ -68,6 +68,24 @@ def check_checkpoint(model: Path, processor: Path) -> None:
             raise ValueError(f"Missing {EMBODIMENT_TAG} in {processor / name}")
 
 
+def check_eagle_config() -> None:
+    """Check that Transformers can serialize the bundled GR00T Eagle config."""
+    from gr00t.model.modules import eagle_backbone
+    from transformers import AutoConfig
+
+    eagle_path = Path(eagle_backbone.__file__).resolve().parent / "nvidia" / "Eagle-Block2A-2B-v2"
+    try:
+        config = AutoConfig.from_pretrained(eagle_path, trust_remote_code=True, local_files_only=True)
+        config.to_dict()
+    except AttributeError as exc:
+        if exc.name != "_attn_implementation_autoset":
+            raise
+        sys.exit(
+            f"The bundled GR00T Eagle config is incompatible with Transformers {version('transformers')} "
+            f"in {sys.executable}. See the adjacent README for the GR00T-compatible dependencies."
+        )
+
+
 def main() -> None:
     if sys.platform != "linux" or sys.version_info[:2] != (3, 12):
         raise RuntimeError("Use the IsaacLab Python 3.12 environment on Linux with an NVIDIA GPU")
@@ -112,6 +130,7 @@ def main() -> None:
         or CONVERTER not in ACTION_CONVERSION_N1D6
     ):
         raise RuntimeError("Panda RLinf extension failed to register")
+    check_eagle_config()
     print(f"Preflight passed: {GR00T_N1_6_ForRLActionPrediction.__name__}, {TASK_ID}, {CONVERTER}", flush=True)
 
 

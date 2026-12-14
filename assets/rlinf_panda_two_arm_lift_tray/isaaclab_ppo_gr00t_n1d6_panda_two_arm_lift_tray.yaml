@@ -61,7 +61,7 @@ env:
   group_name: EnvGroup
   train: &panda_env
     env_type: isaaclab
-    total_num_envs: 2
+    total_num_envs: ${oc.decode:${oc.env:ARENA_RLINF_TRAIN_ENVS,1}}
     seed: 42
     rollout_epoch: 1
     group_size: 1
@@ -70,7 +70,8 @@ env:
     use_rel_reward: false
     # The task's native time_out termination determines actual episode length.
     max_episode_steps: 512
-    max_steps_per_rollout_epoch: 512
+    max_steps_per_rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_TRAIN_STEPS,256}}
+    camera_size: ${oc.decode:${oc.env:ARENA_RLINF_CAMERA_SIZE,384}}
     randomize_object_poses: ${oc.decode:${oc.env:ARENA_RLINF_RANDOMIZE,true}}
     video_cfg:
       save_video: false
@@ -84,6 +85,7 @@ env:
   eval:
     <<: *panda_env
     total_num_envs: 1
+    max_steps_per_rollout_epoch: 512
     rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_EVAL_ROLLOUTS,1}}
     seed: 43
     is_eval: true
@@ -151,6 +153,8 @@ actor:
     strategy: fsdp
     sharding_strategy: full_shard
     use_orig_params: false
+    gradient_checkpointing: ${oc.decode:${oc.env:ARENA_RLINF_GRAD_CHECKPOINTING,true}}
+    gradient_checkpointing_use_reentrant: false
     wrap_policy:
       transformer_layer_cls_to_wrap:
         - Qwen3DecoderLayer
