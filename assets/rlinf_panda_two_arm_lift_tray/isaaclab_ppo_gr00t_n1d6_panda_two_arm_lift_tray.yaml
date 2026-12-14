@@ -15,15 +15,16 @@ hydra:
 cluster:
   num_nodes: 1
   component_placement:
-    actor,env,rollout: "0"
+    # RLinf sets the workers' CUDA mask from this node-local GPU index.
+    actor,env,rollout: ${oc.env:CUDA_VISIBLE_DEVICES,0}
 
 runner:
   task_type: embodied
   only_eval: false
-  max_epochs: 1
+  max_epochs: 50
   max_steps: -1
   val_check_interval: -1
-  save_interval: 1
+  save_interval: 10
   resume_dir: ${oc.env:ARENA_RLINF_RESUME_DIR,null}
   ckpt_path: ${oc.env:ARENA_RLINF_EVAL_WEIGHTS,null}
   eval_policy_path: ${runner.ckpt_path} # IsaacLab's CLI prints this field; RLinf 0.3.0 loads ckpt_path.
@@ -70,8 +71,8 @@ env:
     use_rel_reward: false
     # The task's native time_out termination determines actual episode length.
     max_episode_steps: 512
-    max_steps_per_rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_TRAIN_STEPS,256}}
-    camera_size: ${oc.decode:${oc.env:ARENA_RLINF_CAMERA_SIZE,384}}
+    max_steps_per_rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_TRAIN_STEPS,512}}
+    camera_size: ${oc.decode:${oc.env:ARENA_RLINF_CAMERA_SIZE,512}}
     randomize_object_poses: ${oc.decode:${oc.env:ARENA_RLINF_RANDOMIZE,true}}
     video_cfg:
       save_video: false
