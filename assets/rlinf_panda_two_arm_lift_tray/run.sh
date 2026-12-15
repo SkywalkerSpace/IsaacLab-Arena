@@ -14,6 +14,7 @@ usage() {
         'Python selection: PYTHON_BIN, then the active virtualenv, then IsaacLab/.venv/bin/python.' \
         'For checkpoints: ARENA_RLINF_EVAL_WEIGHTS (play) or ARENA_RLINF_RESUME_DIR (train).' \
         'For play: --num_envs N sets parallel environments (default: 1); ARENA_RLINF_EVAL_ROLLOUTS sets rollout windows.' \
+        'For play --video: ARENA_RLINF_VIDEO_DIR sets the output root (use an absolute path).' \
         'For play: ARENA_RLINF_PLAY_ACTION_STEPS=1 restores single-step inference (default: 16, like Arena SFT).' \
         'Memory: ARENA_RLINF_CAMERA_SIZE (512 px), ARENA_RLINF_TRAIN_ENVS (1), ARENA_RLINF_TRAIN_STEPS (512 per env per iteration).' \
         'For train: --max_iterations N sets the total iteration limit (default: 50); saves every 10 iterations and at the end.' \
@@ -36,14 +37,25 @@ case "$mode" in
     check|play|train) ;;
     *) usage >&2; exit 2 ;;
 esac
+export ARENA_RLINF_EPISODE_VIDEO=false
+lab_args=()
 for arg in "$@"; do
     case "$arg" in
+        --video)
+            if [[ "$mode" == play ]]; then
+                # Record in the task bridge instead of RLinf's rollout-window wrapper.
+                ARENA_RLINF_EPISODE_VIDEO=true
+                continue
+            fi
+            ;;
         --checkpoint|--checkpoint=*|--num_episodes|--num_episodes=*|--task|--task=*|--model_path|--model_path=*|--config_*|--rl_library*)
             printf 'Unsupported override for this bridge: %s\n' "$arg" >&2
             exit 2
             ;;
     esac
+    lab_args+=("$arg")
 done
+set -- ${lab_args[@]+"${lab_args[@]}"}
 if [[ "$mode" == train && -n ${ARENA_RLINF_EVAL_WEIGHTS:-} ]] || \
    [[ "$mode" == play && -n ${ARENA_RLINF_RESUME_DIR:-} ]]; then
     printf 'Use ARENA_RLINF_EVAL_WEIGHTS for play and ARENA_RLINF_RESUME_DIR for train.\n' >&2

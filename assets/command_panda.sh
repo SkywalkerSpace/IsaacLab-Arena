@@ -2,7 +2,7 @@
 
 export TASK_NAME=panda_two_arm_lift_tray
 export LANGUAGE_INSTRUCTION="put the two objects in the tray and then lift the tray"
-
+export CUDA_VISIBLE_DEVICES=3
 
 # Sharpa lift-tray workflow. Run each stage separately in the appropriate Linux runtime.
 # Defaults are deliberately small. Set dataset counts, DATA_SOURCE and MODEL_DIR consistently between shells.
@@ -42,7 +42,7 @@ DATA_SOURCE=${DATA_SOURCE:-recorded}
 PORT=${PORT:-5555}
 SEED=${SEED:-42}
 EVAL_SEED=${EVAL_SEED:-7}
-EPISODE_LENGTH_S=${EPISODE_LENGTH_S:-30}
+EPISODE_LENGTH_S=${EPISODE_LENGTH_S:-10}
 RECORDED="datasets/${TASK}_recorded_${RECORDED_COUNT}.hdf5"
 ANNOTATED="datasets/${TASK}_annotated_${RECORDED_COUNT}.hdf5"
 GENERATED="datasets/${TASK}_generated_${RECORDED_COUNT}_${GENERATED_COUNT}.hdf5"
@@ -55,9 +55,9 @@ case "$DATA_SOURCE" in
   *) fail 'DATA_SOURCE must be recorded or generated.' ;;
 esac
 DATASET="$ROOT/${INPUT_REPLAY%.hdf5}/lerobot_joint_v1"
-MODEL_DIR=${MODEL_DIR:-"$ROOT/models/${TASK}_${DATA_SOURCE}_joint_v1_4cam_${RECORDED_COUNT}_${GENERATED_COUNT}"}
+MODEL_DIR="/home/mayuhang/IsaacLab-Arena/models/panda_two_arm_lift_tray_100"
 BASE_MODEL=${BASE_MODEL:-nvidia/GR00T-N1.6-3B}
-CHECKPOINT=${CHECKPOINT:-"$MODEL_DIR/checkpoint-${MAX_STEPS:-100}"}
+CHECKPOINT=${CHECKPOINT:-"$MODEL_DIR/checkpoint-${MAX_STEPS:-50000}"}
 MODALITY="$ROOT/isaaclab_arena_gr00t/embodiments/$EMBODIMENT/${EMBODIMENT}_data_config.py"
 CONVERTER=isaaclab_arena_gr00t/lerobot/convert_hdf5_to_lerobot.py
 DATASET_CFG="isaaclab_arena_gr00t/lerobot/config/${EMBODIMENT}_config.yaml"
@@ -136,7 +136,7 @@ case "${1:-help}" in
     run_arena isaaclab_arena/evaluation/policy_runner.py --device cpu --viz none --enable_cameras \
       --policy_type isaaclab_arena_gr00t.policy.sharpa_gr00t_policy.SharpaGr00tPolicy \
       --remote_host 127.0.0.1 --remote_port "$PORT" --action_chunk_length "${ACTION_CHUNK_LENGTH:-16}" \
-      --language_instruction "$INSTRUCTION" --num_envs 1 --num_episodes "${EVAL_EPISODES:-3}" \
+      --language_instruction "$INSTRUCTION" --num_envs 1 --num_episodes "${EVAL_EPISODES:-20}" \
       --record_camera_video --record_actions --no-action_smoothing \
       "$TASK" "${ENV_ARGS[@]}" --control_mode joint --randomization_seed "$EVAL_SEED"
     ;;

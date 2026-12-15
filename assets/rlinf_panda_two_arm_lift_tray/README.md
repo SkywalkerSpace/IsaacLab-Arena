@@ -14,11 +14,15 @@
 
 ```bash
 cd assets/rlinf_panda_two_arm_lift_tray
-SFT=../../models/panda_two_arm_lift_tray_100/checkpoint-50000/
+export SFT=../../models/panda_two_arm_lift_tray_100/checkpoint-50000/
+export CUDA_VISIBLE_DEVICES=3 
+export ARENA_RLINF_EVAL_ROLLOUTS=20
+export RAY_local_fs_capacity_threshold=1.0
+export ARENA_RLINF_VIDEO_DIR=/home/mayuhang/IsaacLab-Arena/outputs
 
-CUDA_VISIBLE_DEVICES=3 bash run.sh check "$SFT"  # 检查运行环境、模型和任务配置，不启动训练或评估
-CUDA_VISIBLE_DEVICES=3 bash run.sh play  "$SFT"  # 评估 SFT 策略
-CUDA_VISIBLE_DEVICES=3 bash run.sh train "$SFT"  # 主实验：从 SFT 开始跑 50 次 PPO 迭代
+bash run.sh check "$SFT"  # 检查运行环境、模型和任务配置，不启动训练或评估
+bash run.sh play  "$SFT" --num_envs 1 --video # 评估 SFT 策略
+bash run.sh train "$SFT"  # 主实验：从 SFT 开始跑 50 次 PPO 迭代
 ```
 
 ## 对齐 Arena SFT 与 RLinf play
@@ -104,7 +108,21 @@ nvidia-smi -i 3 --query-gpu=timestamp,memory.used,memory.total --format=csv -lms
 显存包含固定模型开销，不按环境数线性增长，也不是硬上限。保持相机分辨率和其他设置不变，以便比较。
 
 `eval/success_once` 是已完成 episode 的成功比例（例如 `0.75` 是 75%）；同时看 `eval/num_trajectories`（样本数）。
-环境会自动重置，所以样本数不等于并行环境数，窗口结束时尚未结束的 episode 不计入。
+环境会在成功、失败或超时时自动重置，所以样本数不等于并行环境数。窗口边界不结束 episode；整次评估结束时尚未完成的 episode 不计入。
+
+`play --video` 按环境分别录制，每个已完成的 episode 保存为独立 MP4：
+`<日志目录>/videos/seed_<seed>/env_<编号>/episode_<编号>_success.mp4` 或 `episode_<编号>_failure.mp4`。
+文件名采用与 `eval/success_once` 相同的单局判定；未达成成功条件的掉落或超时标为 `failure`。
+视频从该局的重置观测开始，以实际终止帧结束；
+跨 rollout 窗口的 episode 仍保存在同一个文件中。评估结束时未完成的 episode 不生成 MP4。
+
+用 `ARENA_RLINF_VIDEO_DIR` 指定 MP4 的输出根目录（建议用绝对路径），其他评估日志仍写入默认日志目录：
+
+```bash
+ARENA_RLINF_VIDEO_DIR=/path/to/eval-videos bash run.sh play "$SFT" --num_envs 4 --video
+```
+
+视频保存到 `<输出根目录>/<时间戳>-panda_two_arm_lift_tray/seed_<seed>/env_<编号>/`。不设置该变量时继续使用默认的 `videos/` 目录。
 `eval/return` 是平均累计奖励，不是通用的成功率字段。当前成功条件是两个物体放进托盘，尚不要求把托盘抬起。
 
 如果日志提示 `/tmp/ray` 所在文件系统超过 95%，这是磁盘而不是显存。先用

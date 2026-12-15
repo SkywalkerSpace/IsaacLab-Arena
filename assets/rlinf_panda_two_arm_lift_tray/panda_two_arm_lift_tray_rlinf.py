@@ -6,6 +6,7 @@
 """Arena bimanual Panda lift-tray bridge for RLinf 0.3.0 and GR00T N1.6."""
 
 from functools import partial
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -181,6 +182,29 @@ def _env_class():
             if not cfg.auto_reset or cfg.ignore_terminations or cfg.use_rel_reward:
                 raise ValueError("Panda lift-tray requires native autoreset, real terminations and absolute rewards")
             super().__init__(cfg, num_envs, seed_offset, total_num_processes, worker_info)
+            self._episode_video = None
+            if cfg.get("episode_video", False):
+                from episode_video import EpisodeVideoRecorder
+
+                # The Panda task config sets its control rate to 50 Hz.
+                video_dir = Path(cfg.video_cfg.video_base_dir)
+                if video_root := cfg.get("episode_video_root"):
+                    # Keep runs separate even when they share the same video root.
+                    video_dir = Path(video_root) / video_dir.parent.name
+                self._episode_video = EpisodeVideoRecorder(video_dir / f"seed_{self.seed}", num_envs, fps=50)
+
+        def reset(self, seed=None, env_ids=None):
+            obs, info = super().reset(seed=seed, env_ids=env_ids)
+            if self._episode_video is not None:
+                self._episode_video.reset(obs["main_images"].cpu().numpy())
+            return obs, info
+
+        def close(self):
+            try:
+                if self._episode_video is not None:
+                    self._episode_video.close()
+            finally:
+                super().close()
 
         def _make_env_function(self):
             return partial(
@@ -213,6 +237,13 @@ def _env_class():
                     "_elapsed_steps": done,
                 }
                 self._reset_metrics(done.nonzero(as_tuple=True)[0])
+            if self._episode_video is not None:
+                terminal_frames = None
+                success = None
+                if "final_info" in info:
+                    terminal_frames = info["final_observation"]["main_images"].cpu().numpy()
+                    success = info["final_info"]["episode"]["success_once"].cpu().numpy()
+                self._episode_video.step(obs["main_images"].cpu().numpy(), terminal_frames, done.cpu().numpy(), success)
             return obs, reward, terminated, truncated, info
 
         def chunk_step(self, chunk_actions):
