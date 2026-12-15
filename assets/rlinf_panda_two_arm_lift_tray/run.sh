@@ -17,6 +17,7 @@ usage() {
         'For play --video: ARENA_RLINF_VIDEO_DIR sets the output root (use an absolute path).' \
         'For play: ARENA_RLINF_PLAY_ACTION_STEPS=1 restores single-step inference (default: 16, like Arena SFT).' \
         'Memory: ARENA_RLINF_CAMERA_SIZE (512 px), ARENA_RLINF_TRAIN_ENVS (1), ARENA_RLINF_TRAIN_STEPS (512 per env per iteration).' \
+        'For train on RAM-limited nodes: ARENA_RLINF_LOW_RAM=1 defaults to 128 steps and a smaller local Ray worker pool.' \
         'For train: --max_iterations N sets the total iteration limit (default: 50); saves every 10 iterations and at the end.' \
         'Training: ARENA_RLINF_GRAD_CHECKPOINTING (true/false, default: true).' \
         'Task options: ARENA_RLINF_INSTRUCTION (match SFT), ARENA_RLINF_RANDOMIZE (true/false).'
@@ -98,6 +99,19 @@ export RLINF_EXT_MODULE=panda_two_arm_lift_tray_rlinf
 export PYTHONPATH="$here:$arena${GROOT_ROOT:+:$GROOT_ROOT}${PYTHONPATH:+:$PYTHONPATH}"
 export RAY_ENABLE_UV_RUN_RUNTIME_ENV=0
 export OMNI_KIT_ACCEPT_EULA=${OMNI_KIT_ACCEPT_EULA:-yes}
+
+if [[ "$mode" == train ]]; then
+    # The single-GPU job does not need Ray to start a Python worker for every logical CPU.
+    # These options only affect Ray daemons started with this environment, not existing clusters.
+    export RAY_enable_worker_prestart=${RAY_enable_worker_prestart:-0}
+    export RAY_prestart_worker_first_driver=${RAY_prestart_worker_first_driver:-0}
+    if [[ ${ARENA_RLINF_LOW_RAM:-0} == 1 ]]; then
+        export ARENA_RLINF_TRAIN_STEPS=${ARENA_RLINF_TRAIN_STEPS:-128}
+        export RAY_num_workers_soft_limit=${RAY_num_workers_soft_limit:-16}
+        printf '[Panda RLinf] Low RAM: %s steps/env/iteration; Ray worker soft limit %s (new local Ray only).\n' \
+            "$ARENA_RLINF_TRAIN_STEPS" "$RAY_num_workers_soft_limit"
+    fi
+fi
 
 "$python" "$here/preflight.py"
 if [[ "$mode" == check ]]; then

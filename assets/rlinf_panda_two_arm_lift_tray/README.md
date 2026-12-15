@@ -19,10 +19,27 @@ export CUDA_VISIBLE_DEVICES=3
 export ARENA_RLINF_EVAL_ROLLOUTS=20
 export RAY_local_fs_capacity_threshold=1.0
 export ARENA_RLINF_VIDEO_DIR=/home/mayuhang/IsaacLab-Arena/outputs
+export ARENA_RLINF_LOW_RAM=1
+
 
 bash run.sh check "$SFT"  # 检查运行环境、模型和任务配置，不启动训练或评估
 bash run.sh play  "$SFT" --num_envs 1 --video # 评估 SFT 策略
 bash run.sh train "$SFT"  # 主实验：从 SFT 开始跑 50 次 PPO 迭代
+```
+
+
+```bash
+awk '
+  NR==FNR { cur=$1; next }
+  {
+    printf "memory.current: %.2f GB\n", cur/1024/1024/1024
+    if ($1 == "max") {
+      print "memory.max:     unlimited (max)"
+    } else {
+      printf "memory.max:     %.2f GB (%.1f%%)\n", $1/1024/1024/1024, cur/$1*100
+    }
+  }
+' /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max
 ```
 
 ## 对齐 Arena SFT 与 RLinf play
@@ -36,7 +53,7 @@ CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT" --num_envs 1 --video
 ARENA_RLINF_PLAY_ACTION_STEPS=1 CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT" --num_envs 1 --video
 ```
 
-RLinf 的 `play` 和 `train` 默认使用原始关节起始位姿。要使用 Panda 回放数据的双臂起始位姿，直接将 [`panda_two_arm_lift_tray_rlinf.py`](panda_two_arm_lift_tray_rlinf.py) 中的 `USE_TRAINING_START_POSE` 改为 `True`；没有命令行开关。
+RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_arena_environments/panda_two_arm_lift_tray_environment.py) 中的 `USE_TRAINING_START_POSE`。默认 `False` 保持原始关节起始位姿；改为 `True` 则使用 Panda 回放数据的双臂起始位姿。没有单独的 RLinf 或命令行开关。
 
 与 Arena 对照时，两边还要使用相同的起始位姿、物体随机化、任务指令和超时。`command_panda.sh evaluate` 的脚本默认超时为 30 秒；可设 `EPISODE_LENGTH_S=10 EVAL_SEED=43` 与 RLinf 的默认设置对齐。`train` 仍然每次推理只执行 1 帧，不改变 PPO 的采样和更新配置。
 
@@ -94,6 +111,21 @@ RLinf 的 `play` 和 `train` 默认使用原始关节起始位姿。要使用 Pa
 训练和评估分开测显存：`play` 没有训练 actor；`train` 还需要为反向传播、优化器状态和权重同步留余量。
 先用默认的 1 个训练环境完整跑一轮，再根据峰值尝试 `ARENA_RLINF_TRAIN_ENVS=2`；这会把同样 50 轮的预算增至 51,200 个采样步，
 不要直接沿用评估并行数。
+
+## Ray 节点内存不足（系统 RAM）
+
+`ray.exceptions.OutOfMemoryError` 如果写着 `Memory on the node ... used / ... limit`，指的是节点或容器的**系统内存**，不是 CUDA 显存。worker 被 Ray 杀掉后，其他进程可能继续报 Gloo `Connection closed by peer` 或 `ray.kill`；先看最早的 OOM 和 `raylet.out`。
+
+在 **没有旧 Ray 实例的专用训练容器**中，先关闭本次训练不需要的 GR00T 推理服务，再跑一轮低内存配置：
+
+```bash
+set -o pipefail
+ARENA_RLINF_LOW_RAM=1 bash run.sh train "$SFT" --max_iterations 1 2>&1 | tee train-low-ram.log
+```
+
+- `train` 默认关闭它新启动的本地 Ray 的 Python worker 预启动，避免按逻辑 CPU 数创建空闲进程。若已在运行 `ray start` 启动的实例，这些设置不会在连接时生效；请使用新的专用容器，或在确认没有其他任务后重启自己的 Ray。不要停止共享集群。
+- `ARENA_RLINF_LOW_RAM=1` 将每个环境每轮的采样窗口从 512 缩到 128 步，以减少 RLinf 在系统内存中缓存的轨迹和模型输入；同时对新启动的 Ray 设置 worker 软上限 16，用于回收多余的空闲 worker，不限制活跃 worker 数。显式设置 `ARENA_RLINF_TRAIN_STEPS` 可覆盖 128。默认训练预算、任务超时、评估窗口、相机分辨率和 OOM 保护阈值不变。
+- 如果低内存模式跑通，可尝试 `ARENA_RLINF_LOW_RAM=1 ARENA_RLINF_TRAIN_STEPS=512`，保留原采样预算。若 128 步仍然触发节点 OOM，且空闲 worker 已减少，优先提高容器或节点的 RAM 上限；不要关闭内存监控。缩短窗口不能解决模型加载或优化器本身的固定内存开销。
 
 ## 并行评估与成功率
 
