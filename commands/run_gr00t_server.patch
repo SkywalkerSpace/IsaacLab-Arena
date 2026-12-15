@@ -1,0 +1,21 @@
+diff --git a/gr00t/eval/run_gr00t_server.py b/gr00t/eval/run_gr00t_server.py
+--- a/gr00t/eval/run_gr00t_server.py
++++ b/gr00t/eval/run_gr00t_server.py
+@@ -43,6 +43,9 @@
+     port: int = DEFAULT_MODEL_SERVER_PORT
+     """Port number for the server"""
+
++    access_log: bool = True
++    """Print request receipt, endpoint, status, size, and duration to the console."""
++
+     strict: bool = True
+     """Whether to enforce strict input and output validation"""
+
+@@ -97,6 +100,7 @@
+         policy=policy,
+         host=config.host,
+         port=config.port,
++        access_log=config.access_log,
+     )
+
+     try:

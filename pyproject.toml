@@ -211,7 +211,7 @@ explicit = true
 mujoco-usd-converter = { index = "pypi" }
 isaacteleop = { index = "pypi" }
 # cuRobo v2 is not published as a wheel; build it from the pinned main commit.
-nvidia-curobo = { git = "https://github.com/NVlabs/curobo.git", rev = "78fd485fa82d9b9a063fb4985e371814587e666a" }
+nvidia-curobo = { git = "https://v6.gh-proxy.org/https://github.com/NVlabs/curobo.git", rev = "78fd485fa82d9b9a063fb4985e371814587e666a" }
 torch = { index = "pytorch-cu130" }
 torchvision = { index = "pytorch-cu130" }
 gr00t = { path = "submodules/Isaac-GR00T", editable = true, group = "gr00t-client" }
@@ -234,7 +234,7 @@ isaaclab-teleop = [{ path = "submodules/IsaacLab/source/isaaclab_teleop", editab
 isaaclab-visualizers = [{ path = "submodules/IsaacLab/source/isaaclab_visualizers", editable = true, group = "isaaclab-from-source" }]
 
 [tool.uv.sources.openpi-client]
-git = "https://github.com/Physical-Intelligence/openpi"
+git = "https://v6.gh-proxy.org/https://github.com/Physical-Intelligence/openpi"
 rev = "c23745b5ad24e98f66967ea795a07b2588ed6c79"
 subdirectory = "packages/openpi-client"
 

@@ -99,3 +99,5 @@ core.*
 
 # uv venv (Arena native install)
 .venv*/
+
+.DS_Store

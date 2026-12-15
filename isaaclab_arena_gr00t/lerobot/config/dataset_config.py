@@ -19,6 +19,9 @@ class Gr00tDatasetConfig:
         default=None, metadata={"description": "Instruction given to the policy in natural language."}
     )
     hdf5_name: str = field(default=None, metadata={"description": "Name of the HDF5 file to use for the dataset."})
+    output_dir: Path | None = field(
+        default=None, metadata={"description": "Output LeRobot directory; defaults to a directory beside the HDF5 file."}
+    )
 
     # Mimic-generated HDF5 datafield
     # NOTE(xinjieyao, 2025-09-25): robot joint position must exist in the HDF5 file
@@ -49,7 +52,7 @@ class Gr00tDatasetConfig:
     action_name_sim: str = field(
         default="processed_actions", metadata={"description": "Name of the action in the HDF5 file."}
     )
-    pov_cam_name_sim: str = field(
+    pov_cam_name_sim: str | list[str] = field(
         default="robot_head_cam", metadata={"description": "Name of the POV camera in the HDF5 file."}
     )
     # Gr00t-LeRobot datafield
@@ -63,8 +66,12 @@ class Gr00tDatasetConfig:
         default="action.eef", metadata={"description": "Name of the eef action in the HDF5 file."}
     )
 
-    video_name_lerobot: str = field(
+    video_name_lerobot: str | list[str] = field(
         default="observation.images.ego_view", metadata={"description": "Name of the video in the LeRobot file."}
+    )
+    optional_video_cameras: dict[str, str] = field(
+        default_factory=dict,
+        metadata={"description": "Optional HDF5-to-LeRobot video keys, included only if present in every episode."},
     )
     task_description_lerobot: str = field(
         default="annotation.human.action.task_description",
@@ -135,6 +142,9 @@ class Gr00tDatasetConfig:
         default=(480, 640, 3), metadata={"description": "Target size for images after resizing and padding."}
     )
 
+    feature_layout: str = "joints"
+    """Use a Sharpa layout for replay rows that already have aligned state, action and camera samples."""
+
     hdf5_file_path: Path = field(init=False)
     lerobot_data_dir: Path = field(init=False)
     task_index: int = field(default=0, metadata={"description": "Task index for the task description in LeRobot file."})
@@ -143,12 +153,29 @@ class Gr00tDatasetConfig:
 
         self.data_root = Path(self.data_root).expanduser()
         self.hdf5_file_path = self.data_root / self.hdf5_name
-        self.lerobot_data_dir = self.data_root / self.hdf5_name.replace(".hdf5", "") / "lerobot"
+        output_name = "lerobot"
+        self.lerobot_data_dir = (
+            Path(self.output_dir)
+            if self.output_dir is not None
+            else self.data_root / self.hdf5_name.replace(".hdf5", "") / output_name
+        )
 
         assert self.hdf5_file_path.exists(), f"{self.hdf5_file_path} does not exist"
-        assert Path(self.policy_joints_config_path).exists(), f"{self.policy_joints_config_path} does not exist"
-        assert Path(self.action_joints_config_path).exists(), f"{self.action_joints_config_path} does not exist"
-        assert Path(self.state_joints_config_path).exists(), f"{self.state_joints_config_path} does not exist"
+        if self.feature_layout not in ("joints", "sharpa_pose", "sharpa_joint", "sharpa_right_arm_joint"):
+            raise ValueError(f"Unknown dataset feature_layout: {self.feature_layout!r}")
+        expected_robot_type = {
+            "sharpa_joint": "sharpa_panda",
+            "sharpa_right_arm_joint": "sharpa_panda_right_arm",
+        }.get(self.feature_layout)
+        if expected_robot_type is not None and self.robot_type != expected_robot_type:
+            raise ValueError(
+                f"Dataset layout {self.feature_layout!r} requires robot_type {expected_robot_type!r}, "
+                f"got {self.robot_type!r}."
+            )
+        if self.feature_layout == "joints":
+            assert Path(self.policy_joints_config_path).exists(), f"{self.policy_joints_config_path} does not exist"
+            assert Path(self.action_joints_config_path).exists(), f"{self.action_joints_config_path} does not exist"
+            assert Path(self.state_joints_config_path).exists(), f"{self.state_joints_config_path} does not exist"
         assert Path(self.info_template_path).exists(), f"{self.info_template_path} does not exist"
         assert Path(self.modality_template_path).exists(), f"{self.modality_template_path} does not exist"
         # in case lerobot_data_dir already exists, may be left over from previous runs, ask for user confirmation before removing

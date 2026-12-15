@@ -13,13 +13,21 @@ import time
 import traceback
 from dataclasses import fields
 from pathlib import Path
+from queue import Empty
 from tqdm import tqdm
 from typing import Any
 
 import imageio.v2 as imageio
 import pandas as pd
 
+from isaaclab_arena.utils.sharpa_schema import (
+    PANDA_ARM_JOINT_NAMES,
+    RIGHT_ARM_SIDES,
+    feature_names,
+    joint_feature_names,
+)
 from isaaclab_arena_gr00t.lerobot.config.dataset_config import Gr00tDatasetConfig
+from isaaclab_arena_gr00t.lerobot.sharpa_dataset import extract_sharpa_features, extract_sharpa_joint_features
 from isaaclab_arena_gr00t.utils.image_conversion import resize_frames_with_padding
 from isaaclab_arena_gr00t.utils.io_utils import (
     create_config_from_yaml,
@@ -31,6 +39,73 @@ from isaaclab_arena_gr00t.utils.io_utils import (
 from isaaclab_arena_gr00t.utils.joints_conversion import remap_sim_joints_to_policy_joints
 from isaaclab_arena_gr00t.utils.robot_eef_pose import EefPose
 from isaaclab_arena_gr00t.utils.robot_joints import JointsAbsPosition
+
+
+def _get_video_pairs(config: Gr00tDatasetConfig) -> list[tuple[str, str]]:
+    """Return (simulation camera key, LeRobot video key) pairs for one or more cameras."""
+    camera_names = config.pov_cam_name_sim
+    video_names = config.video_name_lerobot
+    camera_names = list(camera_names) if isinstance(camera_names, (list, tuple)) else [camera_names]
+    video_names = list(video_names) if isinstance(video_names, (list, tuple)) else [video_names]
+
+    if len(camera_names) != len(video_names):
+        raise ValueError(
+            "pov_cam_name_sim and video_name_lerobot must contain the same number of entries "
+            f"(got {len(camera_names)} and {len(video_names)})."
+        )
+    if not camera_names or any(not name for name in camera_names + video_names):
+        raise ValueError("Camera and video key lists must be non-empty and contain no empty values.")
+    if len(set(camera_names)) != len(camera_names):
+        raise ValueError("pov_cam_name_sim contains duplicate camera keys.")
+    if len(set(video_names)) != len(video_names):
+        raise ValueError("video_name_lerobot contains duplicate video keys.")
+
+    return list(zip(camera_names, video_names))
+
+
+def _resolve_video_pairs(
+    config: Gr00tDatasetConfig, hdf5_data: h5py.Group, trajectory_ids: list[str]
+) -> list[tuple[str, str]]:
+    """Validate required cameras and include optional cameras present in every selected episode."""
+    video_pairs = _get_video_pairs(config)
+    for trajectory_id in trajectory_ids:
+        camera_obs = hdf5_data[trajectory_id].get("camera_obs", {})
+        if config.feature_layout == "sharpa_right_arm_joint" and "left_wrist_cam_rgb" in camera_obs:
+            raise ValueError(f"Right-arm replay {trajectory_id!r} contains an unexpected left_wrist_cam_rgb camera.")
+        for camera_name, video_name in video_pairs:
+            if camera_name not in camera_obs:
+                raise KeyError(
+                    f"Camera '{camera_name}' configured for video '{video_name}' "
+                    f"is missing from trajectory '{trajectory_id}'. Available cameras: {list(camera_obs)}"
+                )
+
+    camera_names, video_names = map(set, zip(*video_pairs))
+    for camera_name, video_name in config.optional_video_cameras.items():
+        if not camera_name or not video_name or camera_name in camera_names or video_name in video_names:
+            raise ValueError(f"Empty or duplicate optional camera/video key: {camera_name!r} -> {video_name!r}")
+        camera_names.add(camera_name)
+        video_names.add(video_name)
+        present = sum(f"{trajectory_id}/camera_obs/{camera_name}" in hdf5_data for trajectory_id in trajectory_ids)
+        if not present:
+            continue
+        if present == len(trajectory_ids):
+            video_pairs.append((camera_name, video_name))
+        else:
+            print(f"Skipping optional camera '{camera_name}': found in {present}/{len(trajectory_ids)} episodes.")
+    return video_pairs
+
+
+def generate_modality(config: Gr00tDatasetConfig, video_pairs: list[tuple[str, str]] | None = None) -> dict[str, Any]:
+    """Load the modality template with video entries matching the videos being converted."""
+    if video_pairs is None:
+        video_pairs = _get_video_pairs(config)
+    modality = load_json(config.modality_template_path)
+    modality["video"] = {}
+    for _, video_key in video_pairs:
+        modality_name = video_key.rsplit(".", 1)[-1]
+        assert modality_name not in modality["video"], f"Duplicate video modality name: {modality_name}"
+        modality["video"][modality_name] = {"original_key": video_key}
+    return modality
 
 
 def wait_for_video_completion(video_path: str, max_wait_time: int = 60, check_interval: float = 0.5) -> bool:
@@ -174,12 +249,15 @@ def get_feature_info(
     Returns:
         Dictionary containing feature information for each column and video.
     """
-    policy_joints_config = load_robot_joints_config_from_yaml(config.policy_joints_config_path)
-    # flatten dict of dict into a single dict, perseving the order of the keys
-    policy_joints_names = []
-    for joint_group in policy_joints_config.keys():
-        for joint_name in policy_joints_config[joint_group]:
-            policy_joints_names.append(joint_name)
+    if config.feature_layout == "sharpa_pose":
+        feature_labels = feature_names()
+    elif config.feature_layout == "sharpa_joint":
+        feature_labels = joint_feature_names(PANDA_ARM_JOINT_NAMES)
+    elif config.feature_layout == "sharpa_right_arm_joint":
+        feature_labels = joint_feature_names(PANDA_ARM_JOINT_NAMES, sides=RIGHT_ARM_SIDES)
+    else:
+        policy_joints_config = load_robot_joints_config_from_yaml(config.policy_joints_config_path)
+        feature_labels = [name for group in policy_joints_config.values() for name in group]
     features = {}
     for video_key, video_path in video_paths.items():
         video_metadata = get_video_metadata(video_path)
@@ -199,10 +277,18 @@ def get_feature_info(
         # State & action
         if column in [config.lerobot_keys["state"], config.lerobot_keys["action"]]:
             dof = column_data.shape[1]
-            assert dof == len(policy_joints_names)
-            features[column]["names"] = [f"{policy_joints_names[i]}" for i in range(dof)]
+            assert dof == len(feature_labels)
+            features[column]["names"] = feature_labels
 
     return features
+
+
+def _extract_aligned_sharpa_features(trajectory, config: Gr00tDatasetConfig) -> tuple[np.ndarray, np.ndarray]:
+    if config.feature_layout == "sharpa_right_arm_joint":
+        return extract_sharpa_joint_features(trajectory, config.action_name_sim, right_arm_only=True)
+    if config.feature_layout == "sharpa_joint":
+        return extract_sharpa_joint_features(trajectory, config.action_name_sim)
+    return extract_sharpa_features(trajectory, config.action_name_sim)
 
 
 def extract_teleop_command(trajectory: h5py.Dataset, teleop_key: str, config: Gr00tDatasetConfig) -> dict[str, Any]:
@@ -246,6 +332,7 @@ def generate_info(
 
     info_template["robot_type"] = config.robot_type
     info_template["total_episodes"] = total_episodes
+    info_template["splits"] = {"train": f"0:{total_episodes}"}
     info_template["total_frames"] = total_frames
     info_template["total_tasks"] = total_tasks
     info_template["total_videos"] = total_videos
@@ -322,16 +409,19 @@ def convert_trajectory_to_df(
     return_dict = {}
     data = {}
 
-    policy_modality_config = load_json(config.modality_template_path)
+    if config.feature_layout != "joints":
+        state, action = _extract_aligned_sharpa_features(trajectory, config)
+        data[config.lerobot_keys["state"]] = list(state)
+        data[config.lerobot_keys["action"]] = list(action)
+        joint_keys = ()
+    else:
+        policy_modality_config = load_json(config.modality_template_path)
+        policy_joints_config = load_robot_joints_config_from_yaml(config.policy_joints_config_path)
+        action_joints_config = load_robot_joints_config_from_yaml(config.action_joints_config_path)
+        state_joints_config = load_robot_joints_config_from_yaml(config.state_joints_config_path)
+        joint_keys = config.hdf5_keys.items()
 
-    policy_joints_config = load_robot_joints_config_from_yaml(config.policy_joints_config_path)
-    action_joints_config = load_robot_joints_config_from_yaml(config.action_joints_config_path)
-    state_joints_config = load_robot_joints_config_from_yaml(config.state_joints_config_path)
-
-    """Get joints state/action/timestamp from HDF5 file"""
-    length = None
-    assert "obs" in trajectory.keys()
-    for key, hdf5_key_name in config.hdf5_keys.items():
+    for key, hdf5_key_name in joint_keys:
         if key not in ["state", "action"]:
             continue
         lerobot_key_name = config.lerobot_keys[key]
@@ -455,16 +545,46 @@ def convert_trajectory_to_df(
     return return_dict
 
 
-def convert_hdf5_to_lerobot(config: Gr00tDatasetConfig):
+def convert_hdf5_to_lerobot(config: Gr00tDatasetConfig, *, skip_failed_episodes: bool = False):
     """
     Convert the MimcGen HDF5 dataset to Gr00t-LeRobot format.
 
     Args:
         config: Configuration object containing dataset and path information.
-
-    Returns:
-        None
+        skip_failed_episodes: Skip episodes with a false HDF5 success attribute. Keep unlabeled episodes.
     """
+    assert Path(config.hdf5_file_path).exists()
+    hdf5_handler = h5py.File(config.hdf5_file_path, "r")
+    hdf5_data = hdf5_handler["data"]
+    trajectory_ids = []
+    for trajectory_id in hdf5_data:
+        if skip_failed_episodes and not hdf5_data[trajectory_id].attrs.get("success", True):
+            print(f"Skipping trajectory {trajectory_id}: success=False")
+            continue
+        trajectory_ids.append(trajectory_id)
+    if not trajectory_ids:
+        print("No trajectories to convert.")
+        hdf5_handler.close()
+        return
+
+    try:
+        video_pairs = _resolve_video_pairs(config, hdf5_data, trajectory_ids)
+        if config.feature_layout != "joints":
+            for trajectory_id in trajectory_ids:
+                trajectory = hdf5_data[trajectory_id]
+                try:
+                    _, action = _extract_aligned_sharpa_features(trajectory, config)
+                    for camera, _ in video_pairs:
+                        frames = trajectory["camera_obs"][camera]
+                        expected_shape = (len(action), *config.original_image_size)
+                        if frames.shape != expected_shape or frames.dtype != np.uint8:
+                            raise ValueError(f"Expected uint8 {camera} shape {expected_shape}, got {frames.shape}.")
+                except (KeyError, ValueError) as exc:
+                    raise ValueError(f"Invalid Sharpa replay episode {trajectory_id}: {exc}") from exc
+    except Exception:
+        hdf5_handler.close()
+        raise
+
     # Create a queue to communicate with the worker processes
     max_queue_size = 10
     num_workers = 4
@@ -476,10 +596,6 @@ def convert_hdf5_to_lerobot(config: Gr00tDatasetConfig):
         worker = mp.Process(target=write_video_job, args=(queue, error_queue, config))
         worker.start()
         workers.append(worker)
-
-    assert Path(config.hdf5_file_path).exists()
-    hdf5_handler = h5py.File(config.hdf5_file_path, "r")
-    hdf5_data = hdf5_handler["data"]
 
     # 1. Generate meta/ folder
     config.lerobot_data_dir.mkdir(parents=True, exist_ok=True)
@@ -494,11 +610,9 @@ def convert_hdf5_to_lerobot(config: Gr00tDatasetConfig):
     example_data = None
     video_paths = {}
 
-    trajectory_ids = list(hdf5_data.keys())
-
     episodes_info = []
-    for episode_index, trajectory_id in enumerate(tqdm(trajectory_ids)):
-
+    for trajectory_id in tqdm(trajectory_ids):
+        episode_index = len(episodes_info)
         try:
             trajectory = hdf5_data[trajectory_id]
 
@@ -526,20 +640,23 @@ def convert_hdf5_to_lerobot(config: Gr00tDatasetConfig):
             "length": length,
         })
         # 2.3. Generate videos/
-        new_video_relpath = config.video_path.format(
-            episode_chunk=episode_chunk, video_key=config.lerobot_keys["video"], episode_index=episode_index
-        )
-        new_video_path = config.lerobot_data_dir / new_video_relpath
-        if config.video_name_lerobot not in video_paths.keys():
-            video_paths[config.video_name_lerobot] = new_video_path
+        camera_obs = trajectory["camera_obs"]
+        for camera_name, video_name in video_pairs:
+            new_video_relpath = config.video_path.format(
+                episode_chunk=episode_chunk, video_key=video_name, episode_index=episode_index
+            )
+            new_video_path = config.lerobot_data_dir / new_video_relpath
+            video_paths.setdefault(video_name, new_video_path)
 
-        assert config.pov_cam_name_sim in trajectory["camera_obs"]
-
-        frames = np.array(trajectory["camera_obs"][config.pov_cam_name_sim])
-        # remove last frame due to how Lab reports observations
-        frames = frames[:-1]
-        assert len(frames) == length
-        queue.put((new_video_path, frames, config.fps, "image"))
+            frames = np.array(camera_obs[camera_name])
+            # Legacy joint datasets omit the final frame; Sharpa replay emits one frame per action.
+            if config.feature_layout == "joints":
+                frames = frames[:-1]
+            assert len(frames) == length, (
+                f"Camera '{camera_name}' has {len(frames)} frames, expected {length} "
+                f"for trajectory '{trajectory_id}'."
+            )
+            queue.put((new_video_path, frames, config.fps, "image"))
 
         if example_data is None:
             example_data = df_ret_dict
@@ -556,27 +673,32 @@ def convert_hdf5_to_lerobot(config: Gr00tDatasetConfig):
 
     # 3.3. Generate modality.json
     modality_path = lerobot_meta_dir / config.modality_fname
-    shutil.copy(config.modality_template_path, modality_path)
+    dump_json(generate_modality(config, video_pairs), modality_path, indent=4)
 
     try:
-        # Check for errors in the error queue
-        while not error_queue.empty():
-            error_message = error_queue.get()
-            print(f"Error in worker process for video creation: {error_message}")
-
-        # Stop the worker processes and wait for all videos to complete
+        # Stop the workers and check errors after the final encode has finished.
         for _ in range(num_workers):
             queue.put(None)
         for worker in workers:
             worker.join()
+        while True:
+            try:
+                error_message = error_queue.get_nowait()
+            except Empty:
+                break
+            if config.feature_layout != "joints":
+                raise RuntimeError(error_message)
+            print(f"Error in worker process for video creation: {error_message}")
+        if config.feature_layout != "joints" and any(worker.exitcode != 0 for worker in workers):
+            raise RuntimeError("A Sharpa video worker exited before completing conversion.")
 
         # 3.4. Generate info.json (AFTER all videos are created)
         info_json = generate_info(
-            total_episodes=len(trajectory_ids),
+            total_episodes=len(episodes_info),
             total_frames=total_length,
             total_tasks=len(tasks),
-            total_videos=len(trajectory_ids),
-            total_chunks=len(trajectory_ids) // config.chunks_size,
+            total_videos=len(episodes_info) * len(video_pairs),
+            total_chunks=(len(episodes_info) + config.chunks_size - 1) // config.chunks_size,
             step_data=example_data["data"],
             video_paths=video_paths,
             config=config,
@@ -594,8 +716,7 @@ def convert_hdf5_to_lerobot(config: Gr00tDatasetConfig):
             if worker.is_alive():
                 worker.terminate()
                 worker.join()
-        if not hdf5_handler.closed:
-            hdf5_handler.close()
+        hdf5_handler.close()
         raise  # Re-raise the exception after cleanup
 
 
@@ -604,9 +725,16 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="Convert Dataset from HDF5 to GR00T LeRobot Format")
     parser.add_argument("--yaml_file", help="Path to YAML configuration file", required=True)
+    parser.add_argument("--hdf5_name", help="Input HDF5 filename (overrides YAML)")
+    parser.add_argument("--language_instruction", help="Task instruction (overrides YAML)")
+    parser.add_argument(
+        "--skip_failed_episodes",
+        action="store_true",
+        help="Skip episodes with HDF5 success=False; keep episodes without a success attribute.",
+    )
     args = parser.parse_args()
 
-    config = create_config_from_yaml(args.yaml_file, Gr00tDatasetConfig)
+    config = create_config_from_yaml(args.yaml_file, Gr00tDatasetConfig, args.hdf5_name, args.language_instruction)
     # Print the config
     print("\n" + "=" * 50)
     print("GR00T LEROBOT DATASET CONFIGURATION:")
@@ -616,4 +744,4 @@ if __name__ == "__main__":
             value = getattr(config, field.name)
             print(f"  {field.name}: {value}")
     print("=" * 50 + "\n")
-    convert_hdf5_to_lerobot(config)
+    convert_hdf5_to_lerobot(config, skip_failed_episodes=args.skip_failed_episodes)

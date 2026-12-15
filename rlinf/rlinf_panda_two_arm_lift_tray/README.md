@@ -1,0 +1,179 @@
+# 双臂 Panda 托盘任务（RLinf）
+
+用 [`run.sh`](run.sh) 检查、评估或训练双臂 Panda 托盘任务的 GR00T N1.6 策略。
+
+## 准备
+
+- 在 Linux 环境中运行，需要支持 CUDA BF16 的 NVIDIA GPU，以及装有 **RLinf 0.3.0** 的 Isaac Lab Python 3.12 环境。
+- 准备此任务的 GR00T N1.6 SFT 检查点目录（含 `config.json` 和模型权重）。处理器文件默认也在该目录；如果单独存放，设置 `ARENA_RLINF_PROCESSOR_PATH` 指向与该检查点配套的目录。模型的 `action_horizon` 可以大于 16（例如 50）；处理器的动作索引仍需为 `0` 到 `15`，四组动作均为 `RELATIVE / NON_EEF / DEFAULT`，各自以同组实测关节为基准，且 `use_relative_action` 为 `true`。这些是训练时保存的配置，不要手动修改检查点文件来通过预检。
+- 脚本默认在 Arena 仓库旁寻找 `IsaacLab`，可用 `LAB_ROOT` 指定其他位置。Python 按 `PYTHON_BIN` → 已激活的虚拟环境（`VIRTUAL_ENV`）→ `IsaacLab/.venv/bin/python` 的顺序选择。如需从源码导入 GR00T，可设置 `GROOT_ROOT`。
+
+## 快速开始
+
+在 IsaacLab-Arena 仓库根目录执行，将 `SFT` 替换为实际路径：
+
+```bash
+cd assets/rlinf_panda_two_arm_lift_tray
+SFT=../../models/panda_two_arm_lift_tray_100/checkpoint-50000/
+
+CUDA_VISIBLE_DEVICES=3 bash run.sh check "$SFT"  # 检查运行环境、模型和任务配置，不启动训练或评估
+CUDA_VISIBLE_DEVICES=3 bash run.sh play  "$SFT"  # 评估 SFT 策略
+CUDA_VISIBLE_DEVICES=3 bash run.sh train "$SFT"  # 主实验：从 SFT 开始跑 50 次 PPO 迭代
+```
+
+## 对齐 Arena SFT 与 RLinf play
+
+`play` 默认每次推理后连续执行 16 帧，与 `assets/command_panda.sh evaluate` 的默认执行节奏一致。GR00T 处理器已将相对动作还原为绝对弧度目标；桥接层不再叠加当前角度，只将模型的左臂 7、左手 16、右臂 7、右手 16 按仿真器实际动作项顺序提交。若某个环境在 chunk 中提前结束，剩余旧目标会丢弃；并行时，该环境保持重置关节位姿，直到其他环境执行完当前 chunk。
+
+先用同一个已在 Arena 验证成功的 SFT 检查点看视频，再用 `ARENA_RLINF_PLAY_ACTION_STEPS=1` 做单步重规划对照：
+
+```bash
+CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT" --num_envs 1 --video
+ARENA_RLINF_PLAY_ACTION_STEPS=1 CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT" --num_envs 1 --video
+```
+
+RLinf 的 `play` 和 `train` 默认使用原始关节起始位姿。要使用 Panda 回放数据的双臂起始位姿，直接将 [`panda_two_arm_lift_tray_rlinf.py`](panda_two_arm_lift_tray_rlinf.py) 中的 `USE_TRAINING_START_POSE` 改为 `True`；没有命令行开关。
+
+与 Arena 对照时，两边还要使用相同的起始位姿、物体随机化、任务指令和超时。`command_panda.sh evaluate` 的脚本默认超时为 30 秒；可设 `EPISODE_LENGTH_S=10 EVAL_SEED=43` 与 RLinf 的默认设置对齐。`train` 仍然每次推理只执行 1 帧，不改变 PPO 的采样和更新配置。
+
+## 主实验：PPO 是否优于 SFT
+
+默认 **1 个训练环境 × 每轮 512 环境步 × 50 次 PPO 迭代 = 25,600 个采样步**，不是 25,600 个优化器步。
+每轮采样一个 rollout 窗口，`algorithm.update_epoch` 保持为 1（对当轮数据做一遍 PPO 更新）。任务单局最多 500 步（50 Hz × 10 秒），
+所以选 512 步作为采样窗口；窗口结束不等于 episode 结束。每 10 轮和训练结束时保存 checkpoint，正式比较用第 10、50 轮。
+这个预算参考了 [NVIDIA Isaac Lab 的 Trocar 示例](https://docs.nvidia.com/isaaclab/3.0/experimental-features/rl-post-training-for-vla-models)
+和 [RLinf 的 GR00T N1.6 PPO 示例](https://rlinf.readthedocs.io/zh-cn/latest/rst_source/examples/embodied/gr00t.html)，
+但不直接套用 LIBERO 的 `Step500`：这里的任务长度、并行环境数和每次推理实际执行的动作步数都不同。
+
+1. **先测 SFT 基线**。正式 PPO 对比统一用训练时的单步执行节奏。建议从 4 个并行环境、25 个窗口开始（先确认显存能承受），每个策略至少统计 100 个已结束 episode：
+
+   ```bash
+   export CUDA_VISIBLE_DEVICES=3
+   EVAL_ENVS=4
+   EVAL_WINDOWS=25
+   export ARENA_RLINF_PLAY_ACTION_STEPS=1
+   ARENA_RLINF_EVAL_ROLLOUTS="$EVAL_WINDOWS" bash run.sh play "$SFT" --num_envs "$EVAL_ENVS"
+   ```
+
+2. **运行主实验**。不确定训练峰值时，先跑一轮 `bash run.sh train "$SFT" --max_iterations 1` 测采样、更新和保存；主实验再从 SFT 开始。也可先跑到第 10 轮、评估后再按下文续训到第 50 轮。
+
+   ```bash
+   bash run.sh train "$SFT"
+   ```
+
+3. **用同一设置评估 PPO**。把 `CKPTS` 设置为实际训练输出中的 `checkpoints/` 绝对路径，保持 SFT 与 PPO 的相机分辨率、并行数、窗口数和随机化设置一致：
+
+   ```bash
+   CKPTS=/path/to/checkpoints
+   for STEP in 10 50; do
+     ARENA_RLINF_EVAL_WEIGHTS="$CKPTS/global_step_$STEP/actor/model_state_dict/full_weights.pt" \
+       ARENA_RLINF_EVAL_ROLLOUTS="$EVAL_WINDOWS" bash run.sh play "$SFT" --num_envs "$EVAL_ENVS"
+   done
+   ```
+
+如果分两次运行续训，第 50 轮保存在新运行目录下；按各次 `[INFO] Logging to:` 找到对应权重，不要假设共用一个 `CKPTS`。
+记录三个策略的 `eval/success_once` 和 `eval/num_trajectories`，报告第 50 轮相对 SFT 的成功率差（百分点）；第 10 轮用于看趋势。
+如果某组不足 100 局，用更多窗口重跑各组；如果只领先几个百分点，不要仅凭一次评估下结论。
+
+## 单卡显存配置
+
+`CUDA_VISIBLE_DEVICES` 接受一个容器内的 GPU 编号（默认 `0`），同时用于 RLinf 的 worker 放置。
+例如 `CUDA_VISIBLE_DEVICES=3` 会把 worker 放到编号 `3` 的卡上；worker 内只看到这张卡，所以日志仍可能显示 `cuda:0`。
+如果容器本身只暴露了宿主机的一张卡，请用容器内的编号，不要直接照搬宿主机编号。
+
+`play` 和 `train` 都使用单 GPU 渲染，四路 RGB 相机默认均为 **512×512**。显存不足时，可用
+`ARENA_RLINF_CAMERA_SIZE=384` 或 `256` 减少渲染和图像缓冲开销，不改变检查点的视觉处理器；降低分辨率可能影响策略表现。
+
+训练保持 BF16、actor/rollout offload、micro batch 1、global batch 8，默认启用梯度检查点（降低激活显存，但增加计算）。
+可用 `ARENA_RLINF_TRAIN_STEPS=256` 缩短训练窗口来排查显存问题，不会改变任务超时或评估窗口。
+需要排查梯度检查点时，可用 `ARENA_RLINF_GRAD_CHECKPOINTING=false` 单独关闭。
+训练和评估分开测显存：`play` 没有训练 actor；`train` 还需要为反向传播、优化器状态和权重同步留余量。
+先用默认的 1 个训练环境完整跑一轮，再根据峰值尝试 `ARENA_RLINF_TRAIN_ENVS=2`；这会把同样 50 轮的预算增至 51,200 个采样步，
+不要直接沿用评估并行数。
+
+## 并行评估与成功率
+
+默认 1 个环境；`play --num_envs N` 增加同一张卡上的并行环境数。例如：
+
+```bash
+CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT" --num_envs 4
+nvidia-smi -i 3 --query-gpu=timestamp,memory.used,memory.total --format=csv -lms 500  # 另开终端，使用监控终端看到的 GPU 编号
+```
+
+如果单环境约用 12 GiB、目标是整卡峰值 40–45 GiB，先测 4，再测 8；根据实测往上调或在两档之间细调。
+显存包含固定模型开销，不按环境数线性增长，也不是硬上限。保持相机分辨率和其他设置不变，以便比较。
+
+`eval/success_once` 是已完成 episode 的成功比例（例如 `0.75` 是 75%）；同时看 `eval/num_trajectories`（样本数）。
+环境会自动重置，所以样本数不等于并行环境数，窗口结束时尚未结束的 episode 不计入。
+`eval/return` 是平均累计奖励，不是通用的成功率字段。当前成功条件是两个物体放进托盘，尚不要求把托盘抬起。
+
+如果日志提示 `/tmp/ray` 所在文件系统超过 95%，这是磁盘而不是显存。先用
+`df -h /tmp /dev/shm /path/to/scratch` 检查挂载，再在启动新的本地 Ray 实例前，将 `RAY_TMPDIR`
+设为低于 95% 且有足够空间的可写挂载下的目录。已有的 Ray 实例不会迁移到新目录。
+
+## 使用 RLinf 检查点
+
+`train` 启动时打印 `[INFO] Logging to:`；相对路径从 `LAB_ROOT`（默认是 Arena 相邻的 `IsaacLab`）解析。
+训练产物不会写回原始 SFT 目录。默认在第 10、20、30、40、50 轮保存；下面是第 50 轮的路径：
+
+```text
+<LAB_ROOT>/logs/rlinf/<时间戳>-panda_two_arm_lift_tray/
+  panda_two_arm_lift_tray_gr00t_n1d6/checkpoints/global_step_50/
+    actor/model_state_dict/full_weights.pt
+```
+
+评估 RLinf 训练后的权重，或恢复训练时，第二个参数仍然是原始 SFT 检查点：
+
+```bash
+ARENA_RLINF_EVAL_WEIGHTS=/path/to/global_step_N/actor/model_state_dict/full_weights.pt bash run.sh play "$SFT"
+ARENA_RLINF_RESUME_DIR=/path/to/global_step_10 bash run.sh train "$SFT" --max_iterations 50
+```
+
+`--max_iterations` 是训练总迭代上限，续训时要大于已保存的 `N`，不是追加的迭代数。
+
+`ARENA_RLINF_RESUME_DIR` 指向内含 `actor/` 的目录。评估默认运行 1 个 rollout 窗口，可用 `ARENA_RLINF_EVAL_ROLLOUTS` 调整（不是 episode 数）。如需修改任务指令，用 `ARENA_RLINF_INSTRUCTION` 并保持与 SFT 一致；用 `ARENA_RLINF_RANDOMIZE=false` 可关闭物体初始位姿随机化。
+
+运行 `bash run.sh --help` 查看脚本参数。
+
+如果 `uv pip list` 能看到 RLinf，但脚本报找不到包，用同一个 Python 确认版本并显式指定它：
+
+```bash
+PYTHON_BIN="$(command -v python)"
+uv pip show --python "$PYTHON_BIN" rlinf
+PYTHON_BIN="$PYTHON_BIN" bash run.sh check "$SFT"
+```
+
+### Eagle 配置与 Transformers 版本冲突
+
+如果预检提示 Eagle 不兼容，或 rollout worker 报 `Eagle3_VLConfig` 缺少 `_attn_implementation_autoset`，
+请在专用于本任务的 Python 环境中使用当前固定的 Isaac-GR00T N1.6 源码要求的 `transformers==4.51.3`：
+
+```bash
+# 将路径改为 run.sh 实际使用的 Python；不要改动共享环境。
+export PYTHON_BIN=/path/to/rlinf-venv/bin/python
+uv pip install --python "$PYTHON_BIN" --no-deps 'transformers==4.51.3' 'tokenizers>=0.21,<0.22'
+CUDA_VISIBLE_DEVICES=3 bash run.sh check "$SFT"
+CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT"
+```
+
+这两项版本有意覆盖 Arena/Isaac Lab 锁定的新版依赖，不替换 RLinf 或 PyTorch。
+不要在修复后对同一个环境执行 `uv sync`；它可能恢复锁文件中的版本。
+
+### 不安装 FlashAttention 2
+
+固定的 Isaac-GR00T `e29d8fc` 会在 Eagle3 主干中强制使用 FlashAttention 2。可以选择应用本目录的
+[`gr00t_n1d6_sdpa.patch`](gr00t_n1d6_sdpa.patch)，用 PyTorch SDPA 替代；补丁会保留 SigLIP2
+各图像和窗口之间的注意力边界。不需要修改 SFT 检查点，也不需要改 Hugging Face 缓存。
+从 Arena 仓库根目录运行；如果使用独立的 Isaac-GR00T checkout，把 `GROOT_ROOT` 改为该目录：
+
+```bash
+export GROOT_ROOT="$PWD/submodules/Isaac-GR00T"
+patch_file="$PWD/assets/rlinf_panda_two_arm_lift_tray/gr00t_n1d6_sdpa.patch"
+git -C "$GROOT_ROOT" apply --check "$patch_file" && git -C "$GROOT_ROOT" apply "$patch_file"
+cd assets/rlinf_panda_two_arm_lift_tray
+CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT"
+# 同一补丁也用于 train。
+```
+
+这会修改 `GROOT_ROOT` 下的 GR00T 源码，建议用本任务专用的 checkout。可用
+`git -C "$GROOT_ROOT" apply -R "$patch_file"` 撤销。SDPA 的速度和显存峰值可能与 FlashAttention 2 不同。

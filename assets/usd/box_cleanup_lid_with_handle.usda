@@ -1,0 +1,67 @@
+#usda 1.0
+(
+    defaultPrim = "box_cleanup_lid"
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "box_cleanup_lid" (
+    prepend references = @./box_cleanup_lid.usd@
+    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+)
+{
+    # Put the single rigid body on the same prim Arena positions at spawn and reset.
+    # Physics computes the center of mass and inertia from the lid and handle colliders.
+    float physics:mass = 0.30
+    # The referenced lid's extents hint does not include the handle.
+    float3[] extentsHint = None
+
+    over "Geometry"
+    {
+        over "box_cleanup_lid" (
+            delete apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsArticulationRootAPI", "NewtonArticulationRootAPI"]
+        )
+        {
+            def Xform "DrawerHandle" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                rel material:binding = </box_cleanup_lid/Materials/box_cleanup_lid_geom_1_material>
+
+                def Cube "Grip" (
+                    prepend apiSchemas = ["PhysicsCollisionAPI"]
+                )
+                {
+                    double size = 1
+                    float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+                    double3 xformOp:translate = (0, 0, 0.1633333333)
+                    float3 xformOp:scale = (0.21, 0.032, 0.03)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                }
+
+                def Cube "LeftPost" (
+                    prepend apiSchemas = ["PhysicsCollisionAPI"]
+                )
+                {
+                    double size = 1
+                    float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+                    double3 xformOp:translate = (-0.093, 0, 0.1116666667)
+                    float3 xformOp:scale = (0.022, 0.022, 0.0833333333)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                }
+
+                def Cube "RightPost" (
+                    prepend apiSchemas = ["PhysicsCollisionAPI"]
+                )
+                {
+                    double size = 1
+                    float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+                    double3 xformOp:translate = (0.093, 0, 0.1116666667)
+                    float3 xformOp:scale = (0.022, 0.022, 0.0833333333)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                }
+            }
+        }
+    }
+}
