@@ -107,6 +107,11 @@ if [[ "$mode" == train ]]; then
     fi
 fi
 
+if [[ "$mode" == play && -n ${ARENA_RLINF_EVAL_WEIGHTS:-} && "$ARENA_RLINF_EVAL_WEIGHTS" != /* ]]; then
+    # Keep the same checkpoint path for preflight and the worker after changing directories.
+    export ARENA_RLINF_EVAL_WEIGHTS="$PWD/$ARENA_RLINF_EVAL_WEIGHTS"
+fi
+
 "$python" "$here/preflight.py"
 if [[ "$mode" == check ]]; then
     exit 0
@@ -129,6 +134,11 @@ if [[ "$mode" == train && -n ${ARENA_RLINF_LOG_DIR:-} ]]; then
 else
     cd -- "$lab"
 fi
+config_name=isaaclab_ppo_gr00t_n1d6_panda_two_arm_lift_tray
+if [[ "$mode" == play ]]; then
+    # The banner hook imports RLinf before the CLI configures its environment.
+    export RLINF_CONFIG_FILE="$here/$config_name.yaml"
+fi
 # Use the console entry point with the same Python as preflight; not all versions have isaaclab.__main__.
 exec "$python" -c '
 import sys
@@ -139,7 +149,24 @@ if sys.argv[1] == "train":
     from checkpoint_retention import install_checkpoint_retention
 
     install_checkpoint_retention()
+elif sys.argv[1] == "play":
+    from rlinf.runners.embodied_eval_runner import EmbodiedEvalRunner
+
+    init_workers = EmbodiedEvalRunner.init_workers
+
+    def init_workers_with_policy_banner(runner):
+        init_workers(runner)  # Wait for the rollout worker to load its policy.
+        sft_path = runner.cfg.rollout.model.model_path
+        ppo_path = runner.cfg.runner.get("ckpt_path")
+        if ppo_path:
+            message = f"PPO POLICY LOADED\n  PPO weights: {ppo_path}\n  SFT base:    {sft_path}"
+        else:
+            message = f"SFT POLICY LOADED (NO PPO WEIGHTS)\n  SFT model:   {sft_path}"
+        divider = "=" * 72
+        print(f"\n{divider}\n[Panda RLinf] {message}\n{divider}\n", flush=True)
+
+    EmbodiedEvalRunner.init_workers = init_workers_with_policy_banner
 
 cli()
 ' "$mode" --rl_library rlinf \
-    --config_path "$here" --config_name isaaclab_ppo_gr00t_n1d6_panda_two_arm_lift_tray "$@"
+    --config_path "$here" --config_name "$config_name" "$@"

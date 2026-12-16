@@ -197,6 +197,8 @@ ARENA_RLINF_EVAL_WEIGHTS=/path/to/global_step_N/actor/model_state_dict/full_weig
 ARENA_RLINF_RESUME_DIR=/path/to/global_step_10 bash run.sh train "$SFT" --max_iterations 50
 ```
 
+`play` 在 RLinf 完成 rollout worker 初始化后打印 `PPO POLICY LOADED`，并列出实际使用的 PPO 权重和 SFT 基座路径。未设置 `ARENA_RLINF_EVAL_WEIGHTS` 时则打印 `SFT POLICY LOADED (NO PPO WEIGHTS)`。相对的 PPO 权重路径从调用 `run.sh` 时的目录解析。
+
 `--max_iterations` 是训练总迭代上限，续训时要大于已保存的 `N`，不是追加的迭代数。
 
 `ARENA_RLINF_RESUME_DIR` 指向内含 `actor/` 的目录。评估默认运行 1 个 rollout 窗口，可用 `ARENA_RLINF_EVAL_ROLLOUTS` 调整（不是 episode 数）。如需修改任务指令，用 `ARENA_RLINF_INSTRUCTION` 并保持与 SFT 一致；用 `ARENA_RLINF_RANDOMIZE=false` 可关闭物体初始位姿随机化。
