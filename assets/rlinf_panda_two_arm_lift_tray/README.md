@@ -18,14 +18,14 @@ cd assets/rlinf_panda_two_arm_lift_tray
 export RAY_local_fs_capacity_threshold=1.0
 export CUDA_VISIBLE_DEVICES=3
 export ARENA_RLINF_LOW_RAM=1
-export ARENA_RLINF_EVAL_ROLLOUTS=20
-export ARENA_RLINF_TRAIN_ENVS=2
-export ARENA_RLINF_TRAIN_STEPS=512
+export ARENA_RLINF_EVAL_ROLLOUTS=50
+export ARENA_RLINF_TRAIN_ENVS=8
+export ARENA_RLINF_TRAIN_STEPS=256
 export ARENA_RLINF_VIDEO_DIR=/home/mayuhang/IsaacLab-Arena/outputs
 export ARENA_RLINF_LOG_DIR=/home/mayuhang/IsaacLab-Arena/models
 
 export SFT=../../models/panda_two_arm_lift_tray_100/checkpoint-50000/
-export STEP=/home/mayuhang/IsaacLab/logs/rlinf/20261215-16-48-24-panda_two_arm_lift_tray/panda_two_arm_lift_tray_gr00t_n1d6/checkpoints/global_step_50
+export STEP=/home/mayuhang/IsaacLab-Arena/models/logs/rlinf/20261216-04-11-42-panda_two_arm_lift_tray/panda_two_arm_lift_tray_gr00t_n1d6/checkpoints/global_step_50
 unset ARENA_RLINF_EVAL_WEIGHTS ARENA_RLINF_RESUME_DIR
 
 bash run.sh check "$SFT"  # 检查运行环境、模型和任务配置，不启动训练或评估
@@ -35,7 +35,7 @@ ARENA_RLINF_EVAL_WEIGHTS="$STEP/actor/model_state_dict/full_weights.pt" \
 bash run.sh train "$SFT"  # 主实验：从 SFT 开始跑 50 次 PPO 迭代
 
 # 续训时，先将 STEP 改为上面这次 16 步训练的 global_step_50 目录
-ARENA_RLINF_RESUME_DIR="$STEP" bash run.sh train "$SFT" --max_iterations 100
+ARENA_RLINF_RESUME_DIR="$STEP" bash run.sh train "$SFT" --max_iterations 500
 
 ```
 
