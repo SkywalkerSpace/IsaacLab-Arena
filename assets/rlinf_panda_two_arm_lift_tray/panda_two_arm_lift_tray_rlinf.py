@@ -250,7 +250,7 @@ def _env_class():
                 obs, reward, terminated, truncated, info = self.step(chunk_actions[:, 0])
                 return [obs], reward[:, None], terminated[:, None], truncated[:, None], [info]
 
-            # RLinf 0.3.0 eval consumes the last observation/info and last done column.
+            # RLinf 0.3.0 train and eval consume the last observation/info and last done column.
             # Keep each slot's first terminal snapshot, even if it ended mid-chunk.
             chunk_actions = chunk_actions.to(self.device)
             rewards = chunk_actions.new_zeros((self.num_envs, steps))

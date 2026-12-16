@@ -14,29 +14,28 @@
 
 ```bash
 cd assets/rlinf_panda_two_arm_lift_tray
-export SFT=../../models/panda_two_arm_lift_tray_100/checkpoint-50000/
+
+export RAY_local_fs_capacity_threshold=1.0
 export CUDA_VISIBLE_DEVICES=3
+export ARENA_RLINF_LOW_RAM=1
 export ARENA_RLINF_EVAL_ROLLOUTS=20
 export ARENA_RLINF_TRAIN_ENVS=2
-export ARENA_RLINF_LOW_RAM=0
-export RAY_local_fs_capacity_threshold=1.0
+export ARENA_RLINF_TRAIN_STEPS=512
 export ARENA_RLINF_VIDEO_DIR=/home/mayuhang/IsaacLab-Arena/outputs
 export ARENA_RLINF_LOG_DIR=/home/mayuhang/IsaacLab-Arena/models
 
+export SFT=../../models/panda_two_arm_lift_tray_100/checkpoint-50000/
 export STEP=/home/mayuhang/IsaacLab/logs/rlinf/20261215-16-48-24-panda_two_arm_lift_tray/panda_two_arm_lift_tray_gr00t_n1d6/checkpoints/global_step_50
-
-export ARENA_RLINF_EVAL_WEIGHTS="$STEP/actor/model_state_dict/full_weights.pt"
-
-unset ARENA_RLINF_EVAL_WEIGHTS
+unset ARENA_RLINF_EVAL_WEIGHTS ARENA_RLINF_RESUME_DIR
 
 bash run.sh check "$SFT"  # 检查运行环境、模型和任务配置，不启动训练或评估
-bash run.sh play  "$SFT" --num_envs 1 --video # 评估 SFT 策略
+bash run.sh play "$SFT" --num_envs 1 --video  # 评估 SFT 策略
+ARENA_RLINF_EVAL_WEIGHTS="$STEP/actor/model_state_dict/full_weights.pt" \
+  bash run.sh play "$SFT" --num_envs 1 --video  # 评估 PPO 策略
 bash run.sh train "$SFT"  # 主实验：从 SFT 开始跑 50 次 PPO 迭代
 
-
-# 续训
-export ARENA_RLINF_RESUME_DIR="$STEP"
-bash run.sh train "$SFT" --max_iterations 100
+# 续训时，先将 STEP 改为上面这次 16 步训练的 global_step_50 目录
+ARENA_RLINF_RESUME_DIR="$STEP" bash run.sh train "$SFT" --max_iterations 100
 
 ```
 
@@ -56,35 +55,35 @@ awk '
 
 ## 对齐 Arena SFT 与 RLinf play
 
-`play` 默认每次推理后连续执行 16 帧，与 `assets/command_panda.sh evaluate` 的默认执行节奏一致。GR00T 处理器已将相对动作还原为绝对弧度目标；桥接层不再叠加当前角度，只将模型的左臂 7、左手 16、右臂 7、右手 16 按仿真器实际动作项顺序提交。若某个环境在 chunk 中提前结束，剩余旧目标会丢弃；并行时，该环境保持重置关节位姿，直到其他环境执行完当前 chunk。
+`train` 和 `play` 每次推理后都连续执行 16 个环境控制步，与 `assets/command_panda.sh evaluate` 的默认执行节奏一致。GR00T 处理器已将相对动作还原为绝对弧度目标；桥接层不再叠加当前角度，只将模型的左臂 7、左手 16、右臂 7、右手 16 按仿真器实际动作项顺序提交。若某个环境在 chunk 中提前结束，剩余旧目标会丢弃；并行时，该环境保持重置关节位姿，直到其他环境执行完当前 chunk。
 
-先用同一个已在 Arena 验证成功的 SFT 检查点看视频，再用 `ARENA_RLINF_PLAY_ACTION_STEPS=1` 做单步重规划对照：
+先用同一个已在 Arena 验证成功的 SFT 检查点看视频：
 
 ```bash
 CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT" --num_envs 1 --video
-ARENA_RLINF_PLAY_ACTION_STEPS=1 CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT" --num_envs 1 --video
 ```
 
 RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_arena_environments/panda_two_arm_lift_tray_environment.py) 中的 `USE_TRAINING_START_POSE`。默认 `False` 保持原始关节起始位姿；改为 `True` 则使用 Panda 回放数据的双臂起始位姿。没有单独的 RLinf 或命令行开关。
 
-与 Arena 对照时，两边还要使用相同的起始位姿、物体随机化、任务指令和超时。`command_panda.sh evaluate` 的脚本默认超时为 30 秒；可设 `EPISODE_LENGTH_S=10 EVAL_SEED=43` 与 RLinf 的默认设置对齐。`train` 仍然每次推理只执行 1 帧，不改变 PPO 的采样和更新配置。
+与 Arena 对照时，两边还要使用相同的起始位姿、物体随机化、任务指令和超时。`command_panda.sh evaluate` 的脚本默认超时为 30 秒；可设 `EPISODE_LENGTH_S=10 EVAL_SEED=43` 与 RLinf 的默认设置对齐。要单独衡量 16 步动作块训练的效果，请从同一 SFT 检查点重新训练，不要从旧的单步 PPO 检查点续训。
 
 ## 主实验：PPO 是否优于 SFT
 
 默认 **1 个训练环境 × 每轮 512 环境步 × 50 次 PPO 迭代 = 25,600 个采样步**，不是 25,600 个优化器步。
 每轮采样一个 rollout 窗口，`algorithm.update_epoch` 保持为 1（对当轮数据做一遍 PPO 更新）。任务单局最多 500 步（50 Hz × 10 秒），
-所以选 512 步作为采样窗口；窗口结束不等于 episode 结束。每 10 轮和训练结束时保存 checkpoint，正式比较用第 10、50 轮。
+所以选 512 个环境步作为采样窗口，即每个环境每轮 32 个动作块。窗口结束不等于 episode 结束；如果所有环境都在块内提前终止，可以少执行几步。
+自定义 `ARENA_RLINF_TRAIN_STEPS` 时，窗口长度须是 16 的正倍数，并且每轮采集的动作块样本数（窗口长度 ÷ 16 × 训练环境数）须能被默认 PPO batch size 8 整除。
+每 10 轮和训练结束时保存 checkpoint，正式比较用第 10、50 轮。
 这个预算参考了 [NVIDIA Isaac Lab 的 Trocar 示例](https://docs.nvidia.com/isaaclab/3.0/experimental-features/rl-post-training-for-vla-models)
 和 [RLinf 的 GR00T N1.6 PPO 示例](https://rlinf.readthedocs.io/zh-cn/latest/rst_source/examples/embodied/gr00t.html)，
-但不直接套用 LIBERO 的 `Step500`：这里的任务长度、并行环境数和每次推理实际执行的动作步数都不同。
+但不直接套用 LIBERO 的 `Step500`：这里的任务长度和并行环境数不同。
 
-1. **先测 SFT 基线**。正式 PPO 对比统一用训练时的单步执行节奏。建议从 4 个并行环境、25 个窗口开始（先确认显存能承受），每个策略至少统计 100 个已结束 episode：
+1. **先测 SFT 基线**。正式 PPO 对比统一用训练时的 16 步执行节奏。建议从 4 个并行环境、25 个窗口开始（先确认显存能承受），每个策略至少统计 100 个已结束 episode：
 
    ```bash
    export CUDA_VISIBLE_DEVICES=3
    EVAL_ENVS=4
    EVAL_WINDOWS=25
-   export ARENA_RLINF_PLAY_ACTION_STEPS=1
    ARENA_RLINF_EVAL_ROLLOUTS="$EVAL_WINDOWS" bash run.sh play "$SFT" --num_envs "$EVAL_ENVS"
    ```
 

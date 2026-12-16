@@ -15,8 +15,8 @@ usage() {
         'For checkpoints: ARENA_RLINF_EVAL_WEIGHTS (play) or ARENA_RLINF_RESUME_DIR (train).' \
         'For play: --num_envs N sets parallel environments (default: 1); ARENA_RLINF_EVAL_ROLLOUTS sets rollout windows.' \
         'For play --video: ARENA_RLINF_VIDEO_DIR sets the output root (use an absolute path).' \
-        'For play: ARENA_RLINF_PLAY_ACTION_STEPS=1 restores single-step inference (default: 16, like Arena SFT).' \
-        'Memory: ARENA_RLINF_CAMERA_SIZE (512 px), ARENA_RLINF_TRAIN_ENVS (1), ARENA_RLINF_TRAIN_STEPS (512 per env per iteration).' \
+        'Train and play both execute 16-step action chunks, like Arena SFT.' \
+        'Memory: ARENA_RLINF_CAMERA_SIZE (512 px), ARENA_RLINF_TRAIN_ENVS (1), ARENA_RLINF_TRAIN_STEPS (512 env steps per env per iteration; multiple of 16).' \
         'For train on RAM-limited nodes: ARENA_RLINF_LOW_RAM=1 defaults to 128 steps and a smaller local Ray worker pool.' \
         'For train: ARENA_RLINF_LOG_DIR sets the root under which logs/rlinf is written (default: LAB_ROOT).' \
         'For train: --max_iterations N sets the total iteration limit (default: 50); saves every 10 iterations and at the end.' \
@@ -89,14 +89,6 @@ python=${PYTHON_BIN:-${VIRTUAL_ENV:-$lab/.venv}/bin/python}
 export ARENA_RLINF_MODEL_PATH="$model"
 export ARENA_RLINF_PROCESSOR_PATH
 ARENA_RLINF_PROCESSOR_PATH=$(cd -- "${ARENA_RLINF_PROCESSOR_PATH:-$model}" && pwd)
-export ARENA_RLINF_ACTION_STEPS=1
-if [[ "$mode" != train ]]; then
-    ARENA_RLINF_ACTION_STEPS=${ARENA_RLINF_PLAY_ACTION_STEPS:-16}
-    if [[ "$ARENA_RLINF_ACTION_STEPS" != 1 && "$ARENA_RLINF_ACTION_STEPS" != 16 ]]; then
-        printf '%s\n' 'ARENA_RLINF_PLAY_ACTION_STEPS must be 1 or 16.' >&2
-        exit 2
-    fi
-fi
 export RLINF_EXT_MODULE=panda_two_arm_lift_tray_rlinf
 export PYTHONPATH="$here:$arena${GROOT_ROOT:+:$GROOT_ROOT}${PYTHONPATH:+:$PYTHONPATH}"
 export RAY_ENABLE_UV_RUN_RUNTIME_ENV=0

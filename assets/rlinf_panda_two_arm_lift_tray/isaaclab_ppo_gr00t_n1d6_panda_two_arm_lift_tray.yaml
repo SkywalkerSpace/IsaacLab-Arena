@@ -116,8 +116,8 @@ actor:
     embodiment_tag: new_embodiment
     obs_converter_type: arena_sharpa_panda_dual_arm
     action_dim: 46
-    # The launcher selects the executed prefix; this does not change the native prediction horizon.
-    num_action_chunks: ${oc.decode:${oc.env:ARENA_RLINF_ACTION_STEPS,1}}
+    # Train and play execute the processor's 16-step prefix of the native prediction horizon.
+    num_action_chunks: 16
     denoising_steps: 4
     add_value_head: true
     no_split_modules:
