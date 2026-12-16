@@ -15,18 +15,30 @@
 ```bash
 cd assets/rlinf_panda_two_arm_lift_tray
 export SFT=../../models/panda_two_arm_lift_tray_100/checkpoint-50000/
-export CUDA_VISIBLE_DEVICES=3 
+export CUDA_VISIBLE_DEVICES=3
 export ARENA_RLINF_EVAL_ROLLOUTS=20
+export ARENA_RLINF_TRAIN_ENVS=2
+export ARENA_RLINF_LOW_RAM=0
 export RAY_local_fs_capacity_threshold=1.0
 export ARENA_RLINF_VIDEO_DIR=/home/mayuhang/IsaacLab-Arena/outputs
-export ARENA_RLINF_LOW_RAM=1
+export ARENA_RLINF_LOG_DIR=/home/mayuhang/IsaacLab-Arena/models
 
+export STEP=/home/mayuhang/IsaacLab/logs/rlinf/20261215-16-48-24-panda_two_arm_lift_tray/panda_two_arm_lift_tray_gr00t_n1d6/checkpoints/global_step_50
+
+export ARENA_RLINF_EVAL_WEIGHTS="$STEP/actor/model_state_dict/full_weights.pt"
+
+unset ARENA_RLINF_EVAL_WEIGHTS
 
 bash run.sh check "$SFT"  # 检查运行环境、模型和任务配置，不启动训练或评估
 bash run.sh play  "$SFT" --num_envs 1 --video # 评估 SFT 策略
 bash run.sh train "$SFT"  # 主实验：从 SFT 开始跑 50 次 PPO 迭代
-```
 
+
+# 续训
+export ARENA_RLINF_RESUME_DIR="$STEP"
+bash run.sh train "$SFT" --max_iterations 100
+
+```
 
 ```bash
 awk '
@@ -76,23 +88,24 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
    ARENA_RLINF_EVAL_ROLLOUTS="$EVAL_WINDOWS" bash run.sh play "$SFT" --num_envs "$EVAL_ENVS"
    ```
 
-2. **运行主实验**。不确定训练峰值时，先跑一轮 `bash run.sh train "$SFT" --max_iterations 1` 测采样、更新和保存；主实验再从 SFT 开始。也可先跑到第 10 轮、评估后再按下文续训到第 50 轮。
+2. **运行主实验**。不确定训练峰值时，先跑一轮 `bash run.sh train "$SFT" --max_iterations 1` 测采样、更新和保存。正式比较第 10、50 轮时，先训练到第 10 轮，再续训到第 50 轮。一次跑完只会保留第 40、50 轮。
 
    ```bash
-   bash run.sh train "$SFT"
+   bash run.sh train "$SFT" --max_iterations 10
+   CKPT_10=/path/to/first-run/checkpoints/global_step_10
+   ARENA_RLINF_RESUME_DIR="$CKPT_10" bash run.sh train "$SFT" --max_iterations 50
    ```
 
-3. **用同一设置评估 PPO**。把 `CKPTS` 设置为实际训练输出中的 `checkpoints/` 绝对路径，保持 SFT 与 PPO 的相机分辨率、并行数、窗口数和随机化设置一致：
+3. **用同一设置评估 PPO**。按各次 `[INFO] Logging to:` 找到第 10 轮和第 50 轮的 checkpoint 绝对路径。续训写入新运行目录，不会清理第 10 轮的续训来源。保持 SFT 与 PPO 的相机分辨率、并行数、窗口数和随机化设置一致：
 
    ```bash
-   CKPTS=/path/to/checkpoints
-   for STEP in 10 50; do
-     ARENA_RLINF_EVAL_WEIGHTS="$CKPTS/global_step_$STEP/actor/model_state_dict/full_weights.pt" \
+   CKPT_50=/path/to/resumed-run/checkpoints/global_step_50
+   for CKPT in "$CKPT_10" "$CKPT_50"; do
+     ARENA_RLINF_EVAL_WEIGHTS="$CKPT/actor/model_state_dict/full_weights.pt" \
        ARENA_RLINF_EVAL_ROLLOUTS="$EVAL_WINDOWS" bash run.sh play "$SFT" --num_envs "$EVAL_ENVS"
    done
    ```
 
-如果分两次运行续训，第 50 轮保存在新运行目录下；按各次 `[INFO] Logging to:` 找到对应权重，不要假设共用一个 `CKPTS`。
 记录三个策略的 `eval/success_once` 和 `eval/num_trajectories`，报告第 50 轮相对 SFT 的成功率差（百分点）；第 10 轮用于看趋势。
 如果某组不足 100 局，用更多窗口重跑各组；如果只领先几个百分点，不要仅凭一次评估下结论。
 
@@ -163,8 +176,14 @@ ARENA_RLINF_VIDEO_DIR=/path/to/eval-videos bash run.sh play "$SFT" --num_envs 4 
 
 ## 使用 RLinf 检查点
 
-`train` 启动时打印 `[INFO] Logging to:`；相对路径从 `LAB_ROOT`（默认是 Arena 相邻的 `IsaacLab`）解析。
-训练产物不会写回原始 SFT 目录。默认在第 10、20、30、40、50 轮保存；下面是第 50 轮的路径：
+`train` 启动时打印 `[INFO] Logging to:`。默认从 `LAB_ROOT`（Arena 相邻的 `IsaacLab`，除非另有设置）解析该相对路径。
+设置 `ARENA_RLINF_LOG_DIR` 可以改用其他根目录；训练日志和模型会写到该目录下的 `logs/rlinf/`。相对的 `ARENA_RLINF_LOG_DIR` 从调用 `run.sh` 时的目录解析。该设置不影响 `check` 或 `play`。
+
+```bash
+ARENA_RLINF_LOG_DIR=/path/to/training-output bash run.sh train "$SFT"
+```
+
+训练产物不会写回原始 SFT 目录。默认每 10 轮及训练结束时保存。每次成功保存后仅保留本次运行最近的 2 个 checkpoint，不清理其他运行目录或续训来源。默认跑满 50 轮后保留第 40、50 轮；下面是第 50 轮的路径：
 
 ```text
 <LAB_ROOT>/logs/rlinf/<时间戳>-panda_two_arm_lift_tray/

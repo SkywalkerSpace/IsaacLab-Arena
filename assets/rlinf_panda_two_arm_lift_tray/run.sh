@@ -18,7 +18,9 @@ usage() {
         'For play: ARENA_RLINF_PLAY_ACTION_STEPS=1 restores single-step inference (default: 16, like Arena SFT).' \
         'Memory: ARENA_RLINF_CAMERA_SIZE (512 px), ARENA_RLINF_TRAIN_ENVS (1), ARENA_RLINF_TRAIN_STEPS (512 per env per iteration).' \
         'For train on RAM-limited nodes: ARENA_RLINF_LOW_RAM=1 defaults to 128 steps and a smaller local Ray worker pool.' \
+        'For train: ARENA_RLINF_LOG_DIR sets the root under which logs/rlinf is written (default: LAB_ROOT).' \
         'For train: --max_iterations N sets the total iteration limit (default: 50); saves every 10 iterations and at the end.' \
+        'For train: only the latest two checkpoints from the current run are retained.' \
         'Training: ARENA_RLINF_GRAD_CHECKPOINTING (true/false, default: true).' \
         'Task options: ARENA_RLINF_INSTRUCTION (match SFT), ARENA_RLINF_RANDOMIZE (true/false).'
 }
@@ -118,7 +120,34 @@ if [[ "$mode" == check ]]; then
     exit 0
 fi
 
-cd -- "$lab"
+if [[ "$mode" == train && -n ${ARENA_RLINF_LOG_DIR:-} ]]; then
+    # IsaacLab builds logs/rlinf relative to the training process's working directory.
+    # Resolve a relative resume path before changing directories, as in preflight.
+    if [[ -n ${ARENA_RLINF_RESUME_DIR:-} ]]; then
+        export ARENA_RLINF_RESUME_DIR
+        ARENA_RLINF_RESUME_DIR=$(CDPATH= cd -- "$ARENA_RLINF_RESUME_DIR" && pwd)
+    fi
+    if [[ "$python" == */* && "$python" != /* ]]; then
+        python="$PWD/$python"
+    fi
+    mkdir -p -- "$ARENA_RLINF_LOG_DIR"
+    CDPATH= cd -- "$ARENA_RLINF_LOG_DIR"
+    export PYTHONSAFEPATH=1  # Do not implicitly import Python modules from the output directory.
+    printf '[Panda RLinf] Training output root: %s/logs/rlinf\n' "${PWD%/}"
+else
+    cd -- "$lab"
+fi
 # Use the console entry point with the same Python as preflight; not all versions have isaaclab.__main__.
-exec "$python" -c 'from isaaclab.cli import cli; cli()' "$mode" --rl_library rlinf \
+exec "$python" -c '
+import sys
+
+from isaaclab.cli import cli
+
+if sys.argv[1] == "train":
+    from checkpoint_retention import install_checkpoint_retention
+
+    install_checkpoint_retention()
+
+cli()
+' "$mode" --rl_library rlinf \
     --config_path "$here" --config_name isaaclab_ppo_gr00t_n1d6_panda_two_arm_lift_tray "$@"
