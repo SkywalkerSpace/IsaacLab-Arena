@@ -21,10 +21,10 @@ cluster:
 runner:
   task_type: embodied
   only_eval: false
-  max_epochs: 50
+  max_epochs: 500
   max_steps: -1
   val_check_interval: -1
-  save_interval: 10
+  save_interval: 50
   resume_dir: ${oc.env:ARENA_RLINF_RESUME_DIR,null}
   ckpt_path: ${oc.env:ARENA_RLINF_EVAL_WEIGHTS,null}
   eval_policy_path: ${runner.ckpt_path} # IsaacLab's CLI prints this field; RLinf 0.3.0 loads ckpt_path.
@@ -48,6 +48,8 @@ algorithm:
   gae_lambda: 0.95
   kl_penalty: kl
   kl_beta: 0.0
+  # Off on stock RLinf. Patched RLinf can penalize drift from rollout weights, not from SFT.
+  proximal_kl_beta: ${oc.decode:${oc.env:ARENA_RLINF_PROXIMAL_KL_BETA,0.0}}
   entropy_bonus: 0.0
   clip_ratio_high: 0.2
   clip_ratio_low: 0.2
@@ -62,8 +64,9 @@ env:
   group_name: EnvGroup
   train: &panda_env
     env_type: isaaclab
-    total_num_envs: ${oc.decode:${oc.env:ARENA_RLINF_TRAIN_ENVS,1}}
+    total_num_envs: ${oc.decode:${oc.env:ARENA_RLINF_TRAIN_ENVS,4}}
     seed: 42
+    placement_bonus: ${oc.decode:${oc.env:ARENA_RLINF_PLACEMENT_BONUS,0.05}}
     rollout_epoch: 1
     group_size: 1
     auto_reset: true
@@ -88,8 +91,9 @@ env:
     <<: *panda_env
     total_num_envs: 1
     max_steps_per_rollout_epoch: 512
-    rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_EVAL_ROLLOUTS,1}}
-    seed: 43
+    rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_EVAL_ROLLOUTS,120}}
+    seed: ${oc.decode:${oc.env:ARENA_RLINF_EVAL_SEED,43}}
+    placement_bonus: 0.0
     is_eval: true
     sim_device: ${oc.env:ARENA_RLINF_SIM_DEVICE,cuda:0}
     episode_video: ${oc.decode:${oc.env:ARENA_RLINF_EPISODE_VIDEO,false}}
@@ -135,9 +139,10 @@ actor:
       joint_logprob: false
       ignore_last: false
       safe_get_logprob: false
-      noise_anneal: false
-      noise_params: [0.7, 0.3, 400]
-      noise_level: 0.5
+      noise_anneal: ${oc.decode:${oc.env:ARENA_RLINF_NOISE_ANNEAL,false}}
+      # Start, end, and duration in rollout/update rounds.
+      noise_params: [0.30, 0.20, 100]
+      noise_level: ${oc.decode:${oc.env:ARENA_RLINF_NOISE_LEVEL,0.30}} # Used only with annealing off.
       # RLinf otherwise perturbs and clips decoded absolute joint angles to [-1, 1].
       action_noise_scale: 0.0
       chunk_critic_input: false
@@ -148,14 +153,14 @@ actor:
       value_vlm_mode: mean_token
       padding_value: 1024
   optim:
-    lr: 5.0e-6
-    value_lr: 1.0e-4
+    lr: ${oc.decode:${oc.env:ARENA_RLINF_ACTOR_LR,5.0e-6}}
+    value_lr: ${oc.decode:${oc.env:ARENA_RLINF_VALUE_LR,5.0e-5}}
     adam_beta1: 0.9
     adam_beta2: 0.95
     adam_eps: 1.0e-8
     weight_decay: 0.01
     clip_grad: 1.0
-    critic_warmup_steps: 0
+    critic_warmup_steps: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_STEPS,32}}
   fsdp_config:
     strategy: fsdp
     sharding_strategy: full_shard

@@ -4,7 +4,7 @@
 
 ## 准备
 
-- 在 Linux 环境中运行，需要支持 CUDA BF16 的 NVIDIA GPU，以及装有 **RLinf 0.3.0** 的 Isaac Lab Python 3.12 环境。
+- 在 Linux 环境中运行，需要支持 CUDA BF16 的 NVIDIA GPU，以及装有 **RLinf 0.3.0** 的 Isaac Lab Python 3.12 环境。默认配置可直接使用原版 pip 包，不需要修改 `site-packages`。仅在使用修改版源码时设置 `RLINF_ROOT`。
 - 准备此任务的 GR00T N1.6 SFT 检查点目录（含 `config.json` 和模型权重）。处理器文件默认也在该目录；如果单独存放，设置 `ARENA_RLINF_PROCESSOR_PATH` 指向与该检查点配套的目录。模型的 `action_horizon` 可以大于 16（例如 50）；处理器的动作索引仍需为 `0` 到 `15`，四组动作均为 `RELATIVE / NON_EEF / DEFAULT`，各自以同组实测关节为基准，且 `use_relative_action` 为 `true`。这些是训练时保存的配置，不要手动修改检查点文件来通过预检。
 - 脚本默认在 Arena 仓库旁寻找 `IsaacLab`，可用 `LAB_ROOT` 指定其他位置。Python 按 `PYTHON_BIN` → 已激活的虚拟环境（`VIRTUAL_ENV`）→ `IsaacLab/.venv/bin/python` 的顺序选择。如需从源码导入 GR00T，可设置 `GROOT_ROOT`。
 
@@ -18,23 +18,26 @@ cd assets/rlinf_panda_two_arm_lift_tray
 export RAY_local_fs_capacity_threshold=1.0
 export CUDA_VISIBLE_DEVICES=3
 export ARENA_RLINF_LOW_RAM=1
-export ARENA_RLINF_EVAL_ROLLOUTS=50
-export ARENA_RLINF_TRAIN_ENVS=8
-export ARENA_RLINF_TRAIN_STEPS=256
+unset RLINF_ROOT ARENA_RLINF_NOISE_ANNEAL ARENA_RLINF_PROXIMAL_KL_BETA  # 使用原版 RLinf 与默认配置
+export ARENA_RLINF_EVAL_ROLLOUTS=120
+export ARENA_RLINF_EVAL_SEED=43
+export ARENA_RLINF_TRAIN_ENVS=4
+export ARENA_RLINF_TRAIN_STEPS=512
 export ARENA_RLINF_VIDEO_DIR=/home/mayuhang/IsaacLab-Arena/outputs
 export ARENA_RLINF_LOG_DIR=/home/mayuhang/IsaacLab-Arena/models
 
 export SFT=../../models/panda_two_arm_lift_tray_100/checkpoint-50000/
+
 export STEP=/home/mayuhang/IsaacLab-Arena/models/logs/rlinf/20261216-04-11-42-panda_two_arm_lift_tray/panda_two_arm_lift_tray_gr00t_n1d6/checkpoints/global_step_50
+
 unset ARENA_RLINF_EVAL_WEIGHTS ARENA_RLINF_RESUME_DIR
 
-# ARENA_RLINF_SIM_DEVICE=cpu
 
 bash run.sh check "$SFT"  # 检查运行环境、模型和任务配置，不启动训练或评估
-bash run.sh play "$SFT" --num_envs 1 --video  # 评估 SFT 策略
+ARENA_RLINF_SIM_DEVICE=cpu bash run.sh play "$SFT" --num_envs 1 --video  # 评估 SFT 策略
 ARENA_RLINF_EVAL_WEIGHTS="$STEP/actor/model_state_dict/full_weights.pt" \
-  bash run.sh play "$SFT" --num_envs 1 --video  # 评估 PPO 策略
-bash run.sh train "$SFT"  # 主实验：从 SFT 开始跑 50 次 PPO 迭代
+  ARENA_RLINF_SIM_DEVICE=cpu bash run.sh play "$SFT" --num_envs 1 --video  # 评估 PPO 策略
+bash run.sh train "$SFT"  --max_iterations 100 # 主实验：从 SFT 开始跑 50 次 PPO 迭代
 
 # 续训时，先将 STEP 改为上面这次 16 步训练的 global_step_50 目录
 ARENA_RLINF_RESUME_DIR="$STEP" bash run.sh train "$SFT" --max_iterations 500
@@ -71,11 +74,11 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
 
 ## 主实验：PPO 是否优于 SFT
 
-默认 **1 个训练环境 × 每轮 512 环境步 × 50 次 PPO 迭代 = 25,600 个采样步**，不是 25,600 个优化器步。
+默认 **4 个训练环境 × 每轮 512 环境步 × 50 轮 = 102,400 个名义采样步**，不是 102,400 个优化器步。每轮名义采样 128 个 chunk，做 16 次优化器更新；前 32 次更新只训练 value head（默认约两轮）。热身期间不保存不可续训的 checkpoint；从已完成热身的 checkpoint 续训时不重做热身。只想检查一轮并测试保存时，用 `ARENA_RLINF_CRITIC_WARMUP_STEPS=0`。
 每轮采样一个 rollout 窗口，`algorithm.update_epoch` 保持为 1（对当轮数据做一遍 PPO 更新）。任务单局最多 500 步（50 Hz × 10 秒），
 所以选 512 个环境步作为采样窗口，即每个环境每轮 32 个动作块。窗口结束不等于 episode 结束；如果所有环境都在块内提前终止，可以少执行几步。
 自定义 `ARENA_RLINF_TRAIN_STEPS` 时，窗口长度须是 16 的正倍数，并且每轮采集的动作块样本数（窗口长度 ÷ 16 × 训练环境数）须能被默认 PPO batch size 8 整除。
-每 10 轮和训练结束时保存 checkpoint，正式比较用第 10、50 轮。
+默认每 50 轮和训练结束时保存 checkpoint；正式比较需要第 10 轮时，按下面的步骤分两段训练。
 这个预算参考了 [NVIDIA Isaac Lab 的 Trocar 示例](https://docs.nvidia.com/isaaclab/3.0/experimental-features/rl-post-training-for-vla-models)
 和 [RLinf 的 GR00T N1.6 PPO 示例](https://rlinf.readthedocs.io/zh-cn/latest/rst_source/examples/embodied/gr00t.html)，
 但不直接套用 LIBERO 的 `Step500`：这里的任务长度和并行环境数不同。
@@ -89,7 +92,7 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
    ARENA_RLINF_EVAL_ROLLOUTS="$EVAL_WINDOWS" bash run.sh play "$SFT" --num_envs "$EVAL_ENVS"
    ```
 
-2. **运行主实验**。不确定训练峰值时，先跑一轮 `bash run.sh train "$SFT" --max_iterations 1` 测采样、更新和保存。正式比较第 10、50 轮时，先训练到第 10 轮，再续训到第 50 轮。一次跑完只会保留第 40、50 轮。
+2. **运行主实验**。不确定训练峰值时，先跑 `ARENA_RLINF_CRITIC_WARMUP_STEPS=0 bash run.sh train "$SFT" --max_iterations 1` 测采样、更新和保存；正式对比从同一 SFT 重新开始。正式比较第 10、50 轮时，先训练到第 10 轮，再续训到第 50 轮。一次跑满 50 轮只会保存第 50 轮。
 
    ```bash
    bash run.sh train "$SFT" --max_iterations 10
@@ -108,7 +111,14 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
    ```
 
 记录三个策略的 `eval/success_once` 和 `eval/num_trajectories`，报告第 50 轮相对 SFT 的成功率差（百分点）；第 10 轮用于看趋势。
-如果某组不足 100 局，用更多窗口重跑各组；如果只领先几个百分点，不要仅凭一次评估下结论。
+如果某组不足 100 局，用更多窗口重跑各组；如果只领先几个百分点，不要仅凭一次评估下结论。同一组对比保持 `ARENA_RLINF_EVAL_SEED`、初始姿态、设备和并行数一致；并行 reset 顺序可能不同，等 seed 不代表逐局布局严格配对。
+
+### 新配方与消融
+
+- 先看 `eval/success_once`、`eval/num_trajectories`、`eval/drop_failure` 和 `eval/timeout_failure`。默认 120 个 rollout 窗口；只做冒烟验证时显式设 `ARENA_RLINF_EVAL_ROLLOUTS=1`。
+- 原版 RLinf 不提供 `rollout/critic_explained_variance`，不要用单样本的 `train/critic/explained_variance` 判断 critic。修改版可用整批 EV 检查更新前的 value 预测，目标没有方差时 EV 不定义。value LR 默认 `5e-5`，actor LR 默认 `5e-6`，可分别用 `ARENA_RLINF_VALUE_LR`、`ARENA_RLINF_ACTOR_LR` 调整。
+- 默认固定 Flow-SDE 噪声 `0.30`，关闭退火和 proximal KL。可用 `ARENA_RLINF_NOISE_LEVEL=0.50` 做固定噪声对照。只有在加载修改版 RLinf 时才可开启 `ARENA_RLINF_NOISE_ANNEAL=true`（100 轮内从 `0.30` 降到 `0.20`）或设正的 `ARENA_RLINF_PROXIMAL_KL_BETA`（例如 `0.02`，约束当轮采样策略的偏移，**不是对初始 SFT checkpoint 的 KL**）。
+- 每局首次把任一物体放进托盘，且当步未终止，训练额外给一次 `+0.05`（`ARENA_RLINF_PLACEMENT_BONUS=0` 关闭）。拾取再放回不能重复得分；评估禁用塑形，训练与评估的成功率均独立读取原始任务判定。塑形开启时 `env/return` 不再等于 `env/success_once`。
 
 ## 单卡显存配置
 
@@ -123,8 +133,7 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
 可用 `ARENA_RLINF_TRAIN_STEPS=256` 缩短训练窗口来排查显存问题，不会改变任务超时或评估窗口。
 需要排查梯度检查点时，可用 `ARENA_RLINF_GRAD_CHECKPOINTING=false` 单独关闭。
 训练和评估分开测显存：`play` 没有训练 actor；`train` 还需要为反向传播、优化器状态和权重同步留余量。
-先用默认的 1 个训练环境完整跑一轮，再根据峰值尝试 `ARENA_RLINF_TRAIN_ENVS=2`；这会把同样 50 轮的预算增至 51,200 个采样步，
-不要直接沿用评估并行数。
+显存不明时，可以先显式设 `ARENA_RLINF_TRAIN_ENVS=1`，再试 2、4。若需从 512 降到 384/256，先在目标分辨率重测 SFT，且 SFT/PPO 使用相同设置。
 
 ## Ray 节点内存不足（系统 RAM）
 
@@ -184,7 +193,7 @@ ARENA_RLINF_VIDEO_DIR=/path/to/eval-videos bash run.sh play "$SFT" --num_envs 4 
 ARENA_RLINF_LOG_DIR=/path/to/training-output bash run.sh train "$SFT"
 ```
 
-训练产物不会写回原始 SFT 目录。默认每 10 轮及训练结束时保存。每次成功保存后仅保留本次运行最近的 2 个 checkpoint，不清理其他运行目录或续训来源。默认跑满 50 轮后保留第 40、50 轮；下面是第 50 轮的路径：
+训练产物不会写回原始 SFT 目录。默认每 50 轮及训练结束时保存。每次成功保存后仅保留本次运行最近的 2 个 checkpoint，不清理其他运行目录或续训来源。默认跑满 50 轮后只有第 50 轮的 checkpoint，路径如下：
 
 ```text
 <LAB_ROOT>/logs/rlinf/<时间戳>-panda_two_arm_lift_tray/
@@ -203,7 +212,7 @@ ARENA_RLINF_RESUME_DIR=/path/to/global_step_10 bash run.sh train "$SFT" --max_it
 
 `--max_iterations` 是训练总迭代上限，续训时要大于已保存的 `N`，不是追加的迭代数。
 
-`ARENA_RLINF_RESUME_DIR` 指向内含 `actor/` 的目录。评估默认运行 1 个 rollout 窗口，可用 `ARENA_RLINF_EVAL_ROLLOUTS` 调整（不是 episode 数）。如需修改任务指令，用 `ARENA_RLINF_INSTRUCTION` 并保持与 SFT 一致；用 `ARENA_RLINF_RANDOMIZE=false` 可关闭物体初始位姿随机化。
+`ARENA_RLINF_RESUME_DIR` 指向内含 `actor/` 的目录。评估默认运行 120 个 rollout 窗口，可用 `ARENA_RLINF_EVAL_ROLLOUTS` 调整（不是 episode 数）。如需修改任务指令，用 `ARENA_RLINF_INSTRUCTION` 并保持与 SFT 一致；用 `ARENA_RLINF_RANDOMIZE=false` 可关闭物体初始位姿随机化。
 
 运行 `bash run.sh --help` 查看脚本参数。
 

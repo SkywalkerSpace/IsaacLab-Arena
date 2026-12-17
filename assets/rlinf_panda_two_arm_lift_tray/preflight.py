@@ -9,6 +9,7 @@ import json
 import os
 import sys
 from importlib.metadata import PackageNotFoundError, version
+from inspect import signature
 from pathlib import Path
 
 from panda_two_arm_lift_tray_rlinf import (
@@ -125,6 +126,24 @@ def main() -> None:
         raise RuntimeError("The config requires a CUDA GPU with BF16 support")
     with initialize_config_dir(config_dir=str(Path(__file__).resolve().parent), version_base="1.1"):
         cfg = compose(config_name=CONFIG_NAME)
+    steps = cfg.env.train.max_steps_per_rollout_epoch
+    chunk = cfg.actor.model.num_action_chunks
+    envs = cfg.env.train.total_num_envs
+    if steps <= 0 or steps % chunk or envs <= 0 or (steps // chunk * envs) % cfg.actor.global_batch_size:
+        raise ValueError("Train window must be a positive multiple of 16 and chunks/round must divide into PPO batches")
+    if not 0.0 <= cfg.env.train.placement_bonus < 1.0:
+        raise ValueError("ARENA_RLINF_PLACEMENT_BONUS must be in [0, 1)")
+    if cfg.actor.optim.critic_warmup_steps < 0 or cfg.algorithm.proximal_kl_beta < 0:
+        raise ValueError("Critic warmup steps and proximal KL coefficient must be nonnegative")
+    if cfg.env.eval.rollout_epoch <= 0 or cfg.env.eval.seed < 0:
+        raise ValueError("Evaluation requires a positive window count and a nonnegative seed")
+    head = cfg.actor.model.rl_head_config
+    if head.noise_anneal:
+        start, end, duration = head.noise_params
+        if not 0.0 < end <= start or duration <= 0:
+            raise ValueError("Flow-SDE annealing requires 0 < end <= start and a positive duration")
+    elif head.noise_level <= 0:
+        raise ValueError("Fixed Flow-SDE noise must be positive for PPO log probabilities")
     check_checkpoint(Path(cfg.actor.model.model_path), Path(cfg.actor.model.processor_path))
 
     for variable in ("ARENA_RLINF_EVAL_WEIGHTS", "ARENA_RLINF_RESUME_DIR"):
@@ -136,10 +155,19 @@ def main() -> None:
             if variable.endswith("DIR") and not (path / "actor").is_dir():
                 raise ValueError(f"{variable} must point to an RLinf global_step_N directory with actor/ inside")
 
+    import rlinf
     from rlinf.config import SupportedModel
     from rlinf.envs.isaaclab import REGISTER_ISAACLAB_ENVS
     from rlinf.models.embodiment.gr00t.gr00t_n1d6.gr00t_action_model import GR00T_N1_6_ForRLActionPrediction
     from rlinf.models.embodiment.gr00t.simulation_io import ACTION_CONVERSION_N1D6, OBS_CONVERSION
+
+    if head.noise_anneal and not callable(getattr(GR00T_N1_6_ForRLActionPrediction, "set_global_step", None)):
+        raise RuntimeError("Flow-SDE annealing requires patched RLinf. Set RLINF_ROOT or ARENA_RLINF_NOISE_ANNEAL=false.")
+    if cfg.algorithm.proximal_kl_beta > 0:
+        from rlinf.algorithms.losses import compute_ppo_actor_loss
+
+        if "proximal_kl_beta" not in signature(compute_ppo_actor_loss).parameters:
+            raise RuntimeError("Proximal KL requires patched RLinf. Set RLINF_ROOT or ARENA_RLINF_PROXIMAL_KL_BETA=0.")
 
     SupportedModel(cfg.actor.model.model_type)
     register()
@@ -151,6 +179,7 @@ def main() -> None:
         raise RuntimeError("Panda RLinf extension failed to register")
     check_eagle_config()
     print(f"Preflight passed: {GR00T_N1_6_ForRLActionPrediction.__name__}, {TASK_ID}, {CONVERTER}", flush=True)
+    print(f"RLinf source: {rlinf.__file__}", flush=True)
 
 
 if __name__ == "__main__":

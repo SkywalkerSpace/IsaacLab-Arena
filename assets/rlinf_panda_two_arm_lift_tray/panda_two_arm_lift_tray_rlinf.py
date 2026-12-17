@@ -57,7 +57,9 @@ class _CanonicalJointEnv:
             blocks = actions.split(tuple(JOINT_TERM_WIDTHS.values()), dim=-1)
             by_term = dict(zip(JOINT_ACTION_TERMS, blocks, strict=True))
             actions = torch.cat([by_term[term] for term in self._term_order], dim=-1)
-        return self._env.step(actions)
+        obs, reward, terminated, truncated, extras = self._env.step(actions)
+        # The reward manager snapshots success before IsaacLab autoresets terminal slots.
+        return obs, reward, terminated, truncated, {**extras, "task_success": self._env._panda_rlinf_task_success}
 
 
 def pack_observations(obs: dict, instruction: str) -> dict:
@@ -112,16 +114,25 @@ def convert_actions(actions: dict, chunk_size: int = 1) -> np.ndarray:
 
 def success_reward(env):
     """Read only the task success term, before IsaacLab resets completed environments."""
-    return env.termination_manager.get_term("success").float()
+    env._panda_rlinf_task_success = env.termination_manager.get_term("success").clone()
+    return env._panda_rlinf_task_success.float()
 
 
-def _make_sim(num_envs: int, seed: int, randomize: bool, instruction: str, camera_size: int, sim_device: str) -> tuple:
+def _make_sim(
+    num_envs: int,
+    seed: int,
+    randomize: bool,
+    instruction: str,
+    camera_size: int,
+    sim_device: str,
+    placement_bonus: float,
+) -> tuple:
     """Construct Arena inside the spawned Isaac Sim process, not the Ray worker."""
     from isaaclab.app import AppLauncher
 
     launcher = AppLauncher(headless=True, enable_cameras=True, device=sim_device, multi_gpu=False)
     try:
-        from isaaclab.managers import RewardTermCfg
+        from isaaclab.managers import ManagerTermBase, RewardTermCfg, SceneEntityCfg
         from isaaclab.utils import configclass
 
         from isaaclab_arena.environments.arena_env_builder import ArenaEnvBuilder
@@ -132,14 +143,15 @@ def _make_sim(num_envs: int, seed: int, randomize: bool, instruction: str, camer
             PandaTwoArmLiftTrayEnvironmentCfg,
         )
 
-        arena = PandaTwoArmLiftTrayEnvironment().build(
-            PandaTwoArmLiftTrayEnvironmentCfg(
-                control_mode="joint",
-                enable_cameras=True,
-                randomize_object_poses=randomize,
-                randomization_seed=seed,
-            )
+        from isaaclab_arena_environments.gr1_two_arm_lift_tray_environment import _object_in_pot
+
+        panda_cfg = PandaTwoArmLiftTrayEnvironmentCfg(
+            control_mode="joint",
+            enable_cameras=True,
+            randomize_object_poses=randomize,
+            randomization_seed=seed,
         )
+        arena = PandaTwoArmLiftTrayEnvironment().build(panda_cfg)
         builder = ArenaEnvBuilder(
             arena,
             ArenaEnvBuilderCfg(
@@ -156,10 +168,49 @@ def _make_sim(num_envs: int, seed: int, randomize: bool, instruction: str, camer
             camera = getattr(cfg.scene, name)
             camera.height = camera.width = camera_size
 
+        class FirstPlacementBonus(ManagerTermBase):
+            """Pay once per episode when either object first satisfies the containment test."""
+
+            def __init__(self, cfg, env):
+                super().__init__(cfg, env)
+                self._paid = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+                self._objects = (
+                    (SceneEntityCfg("obj0"), tuple(panda_cfg.obj0_reference_offset)),
+                    (SceneEntityCfg("obj1"), tuple(panda_cfg.obj1_reference_offset)),
+                )
+                self._pot = SceneEntityCfg("pot")
+
+            def reset(self, env_ids=None):
+                if env_ids is None:
+                    self._paid.zero_()
+                else:
+                    self._paid[env_ids] = False
+
+            def __call__(self, env):
+                placed = torch.zeros_like(self._paid)
+                for object_cfg, offset in self._objects:
+                    placed |= _object_in_pot(
+                        env,
+                        object_cfg=object_cfg,
+                        pot_cfg=self._pot,
+                        max_xy_distance=panda_cfg.success_max_xy_distance,
+                        max_height_difference=panda_cfg.success_max_height_difference,
+                        max_speed=panda_cfg.success_max_speed,
+                        object_reference_offset=offset,
+                        pot_reference_offset=tuple(panda_cfg.pot_reference_offset),
+                    )
+                # Do not pay shaping on the terminal frame (success, drop, or timeout).
+                bonus = placed & ~self._paid & ~env.termination_manager.dones
+                self._paid |= bonus
+                return bonus.float()
+
+        control_dt = cfg.sim.dt * cfg.decimation
+
         @configclass
         class RewardsCfg:
             # The reward manager multiplies by the control timestep.
-            success = RewardTermCfg(func=success_reward, weight=1.0 / (cfg.sim.dt * cfg.decimation))
+            success = RewardTermCfg(func=success_reward, weight=1.0 / control_dt)
+            first_placement = RewardTermCfg(func=FirstPlacementBonus, weight=placement_bonus / control_dt)
 
         cfg.rewards = RewardsCfg()
         cfg.compute_final_obs = True
@@ -216,6 +267,7 @@ def _env_class():
                 self.cfg.init_params.task_description,
                 self.cfg.camera_size,
                 sim_device=self.cfg.get("sim_device", "cuda:0"),
+                placement_bonus=self.cfg.get("placement_bonus", 0.0),
             )
 
         def _wrap_obs(self, obs):
@@ -226,8 +278,20 @@ def _env_class():
             obs, reward, terminated, truncated, extras = self.env.step(actions.contiguous().to(self.device))
             reward, terminated, truncated = reward.clone(), terminated.clone(), truncated.clone()
             self._elapsed_steps += 1
-            # A dropped object also terminates the episode, but is not a success.
-            info = self._record_metrics(reward, reward > 0, {})
+            # RLinf's base metric infers success from reward > 0, which includes shaping.
+            self.returns += reward
+            success = extras["task_success"]
+            self.success_once |= success
+            info = {
+                "episode": {
+                    "success_once": self.success_once.clone(),
+                    "drop_failure": terminated & ~success,
+                    "timeout_failure": truncated & ~terminated & ~success,
+                    "return": self.returns.clone(),
+                    "episode_len": self.elapsed_steps.clone(),
+                    "reward": self.returns / self.elapsed_steps,
+                }
+            }
             obs = self._wrap_obs(obs)
             done = terminated | truncated
             if done.any():

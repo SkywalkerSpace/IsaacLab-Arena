@@ -9,18 +9,22 @@ set -euo pipefail
 usage() {
     printf '%s\n' \
         'Usage: bash run.sh {check|play|train} /path/to/panda-two-arm-lift-tray-sft-checkpoint [IsaacLab flags]' \
-        'Optional: LAB_ROOT, GROOT_ROOT, PYTHON_BIN, ARENA_RLINF_PROCESSOR_PATH.' \
+        'Optional: LAB_ROOT, GROOT_ROOT, RLINF_ROOT, PYTHON_BIN, ARENA_RLINF_PROCESSOR_PATH.' \
         'GPU selection: one numeric CUDA_VISIBLE_DEVICES index (default: 0; e.g. CUDA_VISIBLE_DEVICES=3 bash run.sh ...).' \
         'Python selection: PYTHON_BIN, then the active virtualenv, then IsaacLab/.venv/bin/python.' \
         'For checkpoints: ARENA_RLINF_EVAL_WEIGHTS (play) or ARENA_RLINF_RESUME_DIR (train).' \
-        'For play: --num_envs N sets parallel environments (default: 1); ARENA_RLINF_EVAL_ROLLOUTS sets rollout windows.' \
+        'For play: --num_envs N sets parallel environments (default: 1); ARENA_RLINF_EVAL_ROLLOUTS defaults to 120 windows.' \
+        'For play: ARENA_RLINF_EVAL_SEED defaults to 43; use the same seed for SFT and PPO.' \
         'For play: ARENA_RLINF_SIM_DEVICE=cpu switches physics to CPU; default cuda:0. Policy inference still uses the GPU.' \
         'For play --video: ARENA_RLINF_VIDEO_DIR sets the output root (use an absolute path).' \
         'Train and play both execute 16-step action chunks, like Arena SFT.' \
-        'Memory: ARENA_RLINF_CAMERA_SIZE (512 px), ARENA_RLINF_TRAIN_ENVS (1), ARENA_RLINF_TRAIN_STEPS (512 env steps per env per iteration; multiple of 16).' \
+        'Memory: ARENA_RLINF_CAMERA_SIZE (512 px), ARENA_RLINF_TRAIN_ENVS (4), ARENA_RLINF_TRAIN_STEPS (512 env steps per env per iteration; multiple of 16).' \
+        'Training: ARENA_RLINF_CRITIC_WARMUP_STEPS defaults to 32 optimizer updates (fresh runs only).' \
+        'Training: fixed ARENA_RLINF_NOISE_LEVEL defaults to 0.30; annealing and proximal KL are off by default.' \
+        'Training: ARENA_RLINF_PLACEMENT_BONUS=0 disables shaping.' \
         'For train on RAM-limited nodes: ARENA_RLINF_LOW_RAM=1 defaults to 128 steps and a smaller local Ray worker pool.' \
         'For train: ARENA_RLINF_LOG_DIR sets the root under which logs/rlinf is written (default: LAB_ROOT).' \
-        'For train: --max_iterations N sets the total iteration limit (default: 50); saves every 10 iterations and at the end.' \
+        'For train: --max_iterations N sets the total iteration limit (default: 50); saves every 50 iterations and at the end.' \
         'For train: only the latest two checkpoints from the current run are retained.' \
         'Training: ARENA_RLINF_GRAD_CHECKPOINTING (true/false, default: true).' \
         'Task options: ARENA_RLINF_INSTRUCTION (match SFT), ARENA_RLINF_RANDOMIZE (true/false).'
@@ -101,9 +105,17 @@ export ARENA_RLINF_MODEL_PATH="$model"
 export ARENA_RLINF_PROCESSOR_PATH
 ARENA_RLINF_PROCESSOR_PATH=$(cd -- "${ARENA_RLINF_PROCESSOR_PATH:-$model}" && pwd)
 export RLINF_EXT_MODULE=panda_two_arm_lift_tray_rlinf
-export PYTHONPATH="$here:$arena${GROOT_ROOT:+:$GROOT_ROOT}${PYTHONPATH:+:$PYTHONPATH}"
+if [[ -n ${RLINF_ROOT:-} ]]; then
+    RLINF_ROOT=$(CDPATH= cd -- "$RLINF_ROOT" && pwd)
+fi
+export PYTHONPATH="$here:$arena${RLINF_ROOT:+:$RLINF_ROOT}${GROOT_ROOT:+:$GROOT_ROOT}${PYTHONPATH:+:$PYTHONPATH}"
 export RAY_ENABLE_UV_RUN_RUNTIME_ENV=0
 export OMNI_KIT_ACCEPT_EULA=${OMNI_KIT_ACCEPT_EULA:-yes}
+
+if [[ -n ${ARENA_RLINF_RESUME_DIR:-} ]]; then
+    # Only post-warmup checkpoints are saved. Restore the full actor+critic optimizer.
+    export ARENA_RLINF_CRITIC_WARMUP_STEPS=0
+fi
 
 if [[ "$mode" == train ]]; then
     # The single-GPU job does not need Ray to start a Python worker for every logical CPU.
