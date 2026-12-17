@@ -19,6 +19,7 @@ hydra:
 #     actor,env,rollout: ${oc.env:ARENA_RLINF_GPU_PLACEMENT,${oc.env:CUDA_VISIBLE_DEVICES,0}}
 
 cluster:
+  num_nodes: 1
   component_placement:
     actor: 2
     env,rollout: 3
