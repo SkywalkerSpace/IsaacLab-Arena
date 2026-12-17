@@ -10,7 +10,7 @@ usage() {
     printf '%s\n' \
         'Usage: bash run.sh {check|play|train} /path/to/panda-two-arm-lift-tray-sft-checkpoint [IsaacLab flags]' \
         'Optional: LAB_ROOT, GROOT_ROOT, RLINF_ROOT, PYTHON_BIN, ARENA_RLINF_PROCESSOR_PATH.' \
-        'GPU selection: one numeric CUDA_VISIBLE_DEVICES index (default: 0; e.g. CUDA_VISIBLE_DEVICES=3 bash run.sh ...).' \
+        'GPU selection: one numeric CUDA_VISIBLE_DEVICES index (default: 0); use CUDA_VISIBLE_DEVICES=0,1 for dual-GPU train/check.' \
         'Python selection: PYTHON_BIN, then the active virtualenv, then IsaacLab/.venv/bin/python.' \
         'For checkpoints: ARENA_RLINF_EVAL_WEIGHTS (play) or ARENA_RLINF_RESUME_DIR (train).' \
         'For play: --num_envs N sets parallel environments (default: 1); ARENA_RLINF_EVAL_ROLLOUTS defaults to 120 windows.' \
@@ -80,10 +80,16 @@ else
     unset ARENA_RLINF_SIM_DEVICE
 fi
 
-# The same index is used as a single-resource placement in RLinf's config.
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES-0}"
-if [[ ! "$CUDA_VISIBLE_DEVICES" =~ ^(0|[1-9][0-9]*)$ ]]; then
-    printf '%s\n' 'CUDA_VISIBLE_DEVICES must be one GPU index (e.g. 0 or 3) for this single-GPU bridge.' >&2
+if [[ "$CUDA_VISIBLE_DEVICES" =~ ^(0|[1-9][0-9]*)$ ]]; then
+    export ARENA_RLINF_GPU_PLACEMENT="$CUDA_VISIBLE_DEVICES"
+    export ARENA_RLINF_ACTOR_GPUS=1
+elif [[ "$CUDA_VISIBLE_DEVICES" == 0,1 && "$mode" != play ]]; then
+    # One RLinf worker per GPU for each component; actor uses FSDP across both ranks.
+    export ARENA_RLINF_GPU_PLACEMENT=0-1
+    export ARENA_RLINF_ACTOR_GPUS=2
+else
+    printf '%s\n' 'CUDA_VISIBLE_DEVICES must be one GPU index or 0,1 for dual-GPU train/check. Play is single-GPU.' >&2
     exit 2
 fi
 

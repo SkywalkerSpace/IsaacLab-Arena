@@ -129,6 +129,13 @@ def main() -> None:
     steps = cfg.env.train.max_steps_per_rollout_epoch
     chunk = cfg.actor.model.num_action_chunks
     envs = cfg.env.train.total_num_envs
+    gpu_count = cfg.actor.num_gpus
+    if torch.cuda.device_count() < gpu_count:
+        raise ValueError(f"Expected {gpu_count} visible CUDA GPUs, found {torch.cuda.device_count()}")
+    if envs % gpu_count:
+        raise ValueError(f"ARENA_RLINF_TRAIN_ENVS must be divisible by the GPU count ({gpu_count})")
+    if cfg.actor.micro_batch_size <= 0 or cfg.actor.global_batch_size % (cfg.actor.micro_batch_size * gpu_count):
+        raise ValueError("PPO global batch size must be divisible by micro batch size times the GPU count")
     if steps <= 0 or steps % chunk or envs <= 0 or (steps // chunk * envs) % cfg.actor.global_batch_size:
         raise ValueError("Train window must be a positive multiple of 16 and chunks/round must divide into PPO batches")
     if not 0.0 <= cfg.env.train.placement_bonus < 1.0:

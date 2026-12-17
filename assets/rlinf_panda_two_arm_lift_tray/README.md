@@ -58,6 +58,26 @@ awk '
 ' /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max
 ```
 
+## 双卡训练（FSDP）
+
+在本目录执行，先按上面的快速开始设置 `SFT`。容器内需要可见 GPU `0` 和 `1`。设置 `CUDA_VISIBLE_DEVICES=0,1` 后，`run.sh` 会让 RLinf 在两张卡上各启动一个 actor、rollout 和仿真 worker；actor 使用 `full_shard` 分片，不需要另外启动 `torchrun`。现有 actor FP32 配置不变，global batch 为 `8`；下面的命令将每卡 micro batch 显式设为 `1`，先以较低的显存开销验证。
+
+```bash
+# 预检：只检查配置、GPU 和检查点，不运行训练。
+CUDA_VISIBLE_DEVICES=0,1 ARENA_RLINF_TRAIN_ENVS=2 \
+  bash run.sh check "$SFT"
+
+# 显存冒烟：跳过 critic-only 热身，确认完整 PPO 更新和保存能跑通。
+CUDA_VISIBLE_DEVICES=2,3 ARENA_RLINF_TRAIN_ENVS=4 ARENA_RLINF_CAMERA_SIZE=512 ARENA_RLINF_MICRO_BATCH_SIZE=4 \
+  ARENA_RLINF_CRITIC_WARMUP_STEPS=0 bash run.sh train "$SFT" --max_iterations 2
+
+# 正式训练：从同一 SFT 重新开始，保留配置的 critic 热身。
+CUDA_VISIBLE_DEVICES=2,3 ARENA_RLINF_TRAIN_ENVS=4 ARENA_RLINF_CAMERA_SIZE=512 ARENA_RLINF_MICRO_BATCH_SIZE=4 \
+  bash run.sh train "$SFT" --max_iterations 100
+```
+
+双卡训练的环境总数必须能被 `2` 整除（`2` 表示每卡一个环境）。用 `nvidia-smi -l 1` 确认两张卡都在使用，并检查日志是否完成 PPO 更新和保存。单独评估仍用一张卡，例如 `CUDA_VISIBLE_DEVICES=0 ARENA_RLINF_CAMERA_SIZE=256 bash run.sh play "$SFT" --num_envs 1`；对比 SFT 和 PPO 时用相同分辨率。
+
 ## 对齐 Arena SFT 与 RLinf play
 
 `train` 和 `play` 每次推理后都连续执行 16 个环境控制步，与 `assets/command_panda.sh evaluate` 的默认执行节奏一致。GR00T 处理器已将相对动作还原为绝对弧度目标；桥接层不再叠加当前角度，只将模型的左臂 7、左手 16、右臂 7、右手 16 按仿真器实际动作项顺序提交。若某个环境在 chunk 中提前结束，剩余旧目标会丢弃；并行时，该环境保持重置关节位姿，直到其他环境执行完当前 chunk。
@@ -121,16 +141,15 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
 - 每个物体第一次超过其初始高度 `5 cm`，且当步未终止，训练给 `+0.05`（`ARENA_RLINF_PICKUP_BONUS=0` 关闭）。只检测高度，不检查接触或保持时间；同一个物体反复抬起不重复给分。
 - 每局首次把任一物体放进托盘，且当步未终止，训练额外给一次 `+0.05`（`ARENA_RLINF_PLACEMENT_BONUS=0` 关闭）。评估禁用这两项塑形奖励，训练与评估的成功率均独立读取原始任务判定。塑形开启时 `env/return` 不再等于 `env/success_once`。
 
-## 单卡显存配置
+## 显存配置
 
-`CUDA_VISIBLE_DEVICES` 接受一个容器内的 GPU 编号（默认 `0`），同时用于 RLinf 的 worker 放置。
-例如 `CUDA_VISIBLE_DEVICES=3` 会把 worker 放到编号 `3` 的卡上；worker 内只看到这张卡，所以日志仍可能显示 `cuda:0`。
-如果容器本身只暴露了宿主机的一张卡，请用容器内的编号，不要直接照搬宿主机编号。
+使用单卡时，`CUDA_VISIBLE_DEVICES` 接受一个容器内的 GPU 编号（默认 `0`）。例如 `CUDA_VISIBLE_DEVICES=3` 会把 worker 放到编号 `3` 的卡上；worker 内只看到这张卡，所以日志仍可能显示 `cuda:0`。
+如果容器本身只暴露了宿主机的一张卡，请用容器内的编号，不要直接照搬宿主机编号。双卡命令见[双卡训练](#双卡训练fsdp)。
 
-`play` 和 `train` 都使用单 GPU 渲染，四路 RGB 相机默认均为 **512×512**。显存不足时，可用
+每个仿真 worker 在分配给自己的 GPU 上渲染，四路 RGB 相机默认均为 **512×512**。显存不足时，可用
 `ARENA_RLINF_CAMERA_SIZE=384` 或 `256` 减少渲染和图像缓冲开销，不改变检查点的视觉处理器；降低分辨率可能影响策略表现。
 
-训练保持 BF16、actor/rollout offload、micro batch 1、global batch 8，默认启用梯度检查点（降低激活显存，但增加计算）。
+训练配置使用 FP32 actor 参数、BF16 autocast 和 BF16 rollout，启用 rollout offload，默认启用梯度检查点。
 可用 `ARENA_RLINF_TRAIN_STEPS=256` 缩短训练窗口来排查显存问题，不会改变任务超时或评估窗口。
 需要排查梯度检查点时，可用 `ARENA_RLINF_GRAD_CHECKPOINTING=false` 单独关闭。
 训练和评估分开测显存：`play` 没有训练 actor；`train` 还需要为反向传播、优化器状态和权重同步留余量。
