@@ -14,6 +14,7 @@ usage() {
         'Python selection: PYTHON_BIN, then the active virtualenv, then IsaacLab/.venv/bin/python.' \
         'For checkpoints: ARENA_RLINF_EVAL_WEIGHTS (play) or ARENA_RLINF_RESUME_DIR (train).' \
         'For play: --num_envs N sets parallel environments (default: 1); ARENA_RLINF_EVAL_ROLLOUTS sets rollout windows.' \
+        'For play: ARENA_RLINF_SIM_DEVICE=cpu switches physics to CPU; default cuda:0. Policy inference still uses the GPU.' \
         'For play --video: ARENA_RLINF_VIDEO_DIR sets the output root (use an absolute path).' \
         'Train and play both execute 16-step action chunks, like Arena SFT.' \
         'Memory: ARENA_RLINF_CAMERA_SIZE (512 px), ARENA_RLINF_TRAIN_ENVS (1), ARENA_RLINF_TRAIN_STEPS (512 env steps per env per iteration; multiple of 16).' \
@@ -63,6 +64,16 @@ if [[ "$mode" == train && -n ${ARENA_RLINF_EVAL_WEIGHTS:-} ]] || \
    [[ "$mode" == play && -n ${ARENA_RLINF_RESUME_DIR:-} ]]; then
     printf 'Use ARENA_RLINF_EVAL_WEIGHTS for play and ARENA_RLINF_RESUME_DIR for train.\n' >&2
     exit 2
+fi
+
+if [[ "$mode" == play ]]; then
+    export ARENA_RLINF_SIM_DEVICE=${ARENA_RLINF_SIM_DEVICE:-cuda:0}
+    case "$ARENA_RLINF_SIM_DEVICE" in
+        cpu|cuda:0) ;;
+        *) printf '%s\n' 'ARENA_RLINF_SIM_DEVICE must be cpu or cuda:0.' >&2; exit 2 ;;
+    esac
+else
+    unset ARENA_RLINF_SIM_DEVICE
 fi
 
 # The same index is used as a single-resource placement in RLinf's config.

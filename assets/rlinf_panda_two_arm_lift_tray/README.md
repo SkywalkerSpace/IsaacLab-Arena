@@ -28,6 +28,8 @@ export SFT=../../models/panda_two_arm_lift_tray_100/checkpoint-50000/
 export STEP=/home/mayuhang/IsaacLab-Arena/models/logs/rlinf/20261216-04-11-42-panda_two_arm_lift_tray/panda_two_arm_lift_tray_gr00t_n1d6/checkpoints/global_step_50
 unset ARENA_RLINF_EVAL_WEIGHTS ARENA_RLINF_RESUME_DIR
 
+# ARENA_RLINF_SIM_DEVICE=cpu
+
 bash run.sh check "$SFT"  # 检查运行环境、模型和任务配置，不启动训练或评估
 bash run.sh play "$SFT" --num_envs 1 --video  # 评估 SFT 策略
 ARENA_RLINF_EVAL_WEIGHTS="$STEP/actor/model_state_dict/full_weights.pt" \

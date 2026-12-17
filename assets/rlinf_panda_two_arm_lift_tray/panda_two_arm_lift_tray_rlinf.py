@@ -115,11 +115,11 @@ def success_reward(env):
     return env.termination_manager.get_term("success").float()
 
 
-def _make_sim(num_envs: int, seed: int, randomize: bool, instruction: str, camera_size: int) -> tuple:
+def _make_sim(num_envs: int, seed: int, randomize: bool, instruction: str, camera_size: int, sim_device: str) -> tuple:
     """Construct Arena inside the spawned Isaac Sim process, not the Ray worker."""
     from isaaclab.app import AppLauncher
 
-    launcher = AppLauncher(headless=True, enable_cameras=True, device="cuda:0", multi_gpu=False)
+    launcher = AppLauncher(headless=True, enable_cameras=True, device=sim_device, multi_gpu=False)
     try:
         from isaaclab.managers import RewardTermCfg
         from isaaclab.utils import configclass
@@ -146,7 +146,7 @@ def _make_sim(num_envs: int, seed: int, randomize: bool, instruction: str, camer
                 num_envs=num_envs,
                 seed=seed,
                 solve_relations=False,
-                device="cuda:0",
+                device=sim_device,
                 presets=PhysicsBackend.PHYSX,
                 language_instruction=instruction,
             ),
@@ -215,6 +215,7 @@ def _env_class():
                 bool(self.cfg.randomize_object_poses),
                 self.cfg.init_params.task_description,
                 self.cfg.camera_size,
+                sim_device=self.cfg.get("sim_device", "cuda:0"),
             )
 
         def _wrap_obs(self, obs):
