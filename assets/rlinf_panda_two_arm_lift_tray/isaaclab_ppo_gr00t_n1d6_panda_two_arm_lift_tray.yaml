@@ -40,7 +40,7 @@ algorithm:
   adv_type: gae
   loss_type: actor_critic
   loss_agg_func: token-mean
-  update_epoch: 1
+  update_epoch: 2
   reward_type: chunk_level
   logprob_type: chunk_level
   entropy_type: chunk_level
@@ -107,7 +107,7 @@ actor:
   group_name: ActorGroup
   training_backend: fsdp
   num_gpus: 1
-  micro_batch_size: 1
+  micro_batch_size: 2
   global_batch_size: 8
   seed: 1234
   enable_offload: false
@@ -115,7 +115,7 @@ actor:
     model_type: gr00t_n1d6
     model_path: ${oc.env:ARENA_RLINF_MODEL_PATH}
     processor_path: ${oc.env:ARENA_RLINF_PROCESSOR_PATH}
-    precision: bf16
+    precision: fp32
     trust_remote_code: true
     is_lora: false
     embodiment_tag: new_embodiment
@@ -141,8 +141,8 @@ actor:
       safe_get_logprob: false
       noise_anneal: ${oc.decode:${oc.env:ARENA_RLINF_NOISE_ANNEAL,false}}
       # Start, end, and duration in rollout/update rounds.
-      noise_params: [0.30, 0.20, 100]
-      noise_level: ${oc.decode:${oc.env:ARENA_RLINF_NOISE_LEVEL,0.30}} # Used only with annealing off.
+      noise_params: [0.20, 0.10, 100]
+      noise_level: ${oc.decode:${oc.env:ARENA_RLINF_NOISE_LEVEL,0.20}} # Used only with annealing off.
       # RLinf otherwise perturbs and clips decoded absolute joint angles to [-1, 1].
       action_noise_scale: 0.0
       chunk_critic_input: false
@@ -160,7 +160,7 @@ actor:
     adam_eps: 1.0e-8
     weight_decay: 0.01
     clip_grad: 1.0
-    critic_warmup_steps: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_STEPS,32}}
+    critic_warmup_steps: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_STEPS,128}}
   fsdp_config:
     strategy: fsdp
     sharding_strategy: full_shard
@@ -176,9 +176,9 @@ actor:
         - TimestepEmbedding
         - ValueHead
     mixed_precision:
-      param_dtype: ${actor.model.precision}
-      reduce_dtype: ${actor.model.precision}
-      buffer_dtype: ${actor.model.precision}
+      param_dtype: bf16
+      reduce_dtype: fp32
+      buffer_dtype: bf16
 
 rollout:
   group_name: RolloutGroup
@@ -187,6 +187,7 @@ rollout:
   pipeline_stage_num: 1
   model:
     <<: *panda_model
+    precision: bf16
 
 weight_syncer:
   type: bucket
