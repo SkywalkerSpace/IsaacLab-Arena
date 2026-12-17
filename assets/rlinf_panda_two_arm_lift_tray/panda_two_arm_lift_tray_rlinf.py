@@ -178,6 +178,9 @@ def _env_class():
             if not cfg.auto_reset or cfg.ignore_terminations or cfg.use_rel_reward:
                 raise ValueError("Panda lift-tray requires native autoreset, real terminations and absolute rewards")
             super().__init__(cfg, num_envs, seed_offset, total_num_processes, worker_info)
+            self._report_eval_progress = cfg.get("is_eval", False)
+            self._eval_completed = 0
+            self._eval_successes = 0
             self._episode_video = None
             if cfg.get("episode_video", False):
                 from episode_video import EpisodeVideoRecorder
@@ -191,6 +194,8 @@ def _env_class():
 
         def reset(self, seed=None, env_ids=None):
             obs, info = super().reset(seed=seed, env_ids=env_ids)
+            if env_ids is None:
+                self._eval_completed = self._eval_successes = 0
             if self._episode_video is not None:
                 self._episode_video.reset(obs["main_images"].cpu().numpy())
             return obs, info
@@ -242,12 +247,26 @@ def _env_class():
                 self._episode_video.step(obs["main_images"].cpu().numpy(), terminal_frames, done.cpu().numpy(), success)
             return obs, reward, terminated, truncated, info
 
+        def _print_eval_success_rate(self, info):
+            if not self._report_eval_progress or "final_info" not in info:
+                return
+            # Count exactly the terminal slots passed to RLinf's final eval metrics.
+            successes = info["final_info"]["episode"]["success_once"][info["_final_info"]]
+            self._eval_completed += successes.numel()
+            self._eval_successes += int(successes.sum().item())
+            rate = self._eval_successes / self._eval_completed
+            print(
+                f"[Panda RLinf] Eval success rate: {rate:.1%} ({self._eval_successes}/{self._eval_completed})",
+                flush=True,
+            )
+
         def chunk_step(self, chunk_actions):
             steps = self.cfg.action_steps
             if chunk_actions.shape != (self.num_envs, steps, ACTION_DIM):
                 raise ValueError(f"Expected actions shaped [{self.num_envs}, {steps}, {ACTION_DIM}]")
             if steps == 1:
                 obs, reward, terminated, truncated, info = self.step(chunk_actions[:, 0])
+                self._print_eval_success_rate(info)
                 return [obs], reward[:, None], terminated[:, None], truncated[:, None], [info]
 
             # RLinf 0.3.0 train and eval consume the last observation/info and last done column.
@@ -290,6 +309,7 @@ def _env_class():
             if final_info is not None:
                 for key in ("_final_info", "_final_observation", "_elapsed_steps"):
                     final_info[key] = done
+                self._print_eval_success_rate(final_info)
             last_info = final_info if final_info is not None else info
             return [*video_frames, obs], rewards, terminations, truncations, [{} for _ in video_frames] + [last_info]
 
