@@ -175,10 +175,12 @@ actor:
         - TimestepEncoder
         - TimestepEmbedding
         - ValueHead
-    mixed_precision:
-      param_dtype: bf16
+      param_dtype: fp32
       reduce_dtype: fp32
-      buffer_dtype: bf16
+      buffer_dtype: fp32
+    amp_autocast:
+      enabled: true
+      precision: bf16
 
 rollout:
   group_name: RolloutGroup

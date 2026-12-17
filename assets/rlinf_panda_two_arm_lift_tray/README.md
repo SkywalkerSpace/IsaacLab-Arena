@@ -258,3 +258,12 @@ CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT"
 
 这会修改 `GROOT_ROOT` 下的 GR00T 源码，建议用本任务专用的 checkout。可用
 `git -C "$GROOT_ROOT" apply -R "$patch_file"` 撤销。SDPA 的速度和显存峰值可能与 FlashAttention 2 不同。
+
+## detach_critic_input
+repo=/home/mayuhang/IsaacLab-Arena
+patch_file="$repo/assets/rlinf_panda_two_arm_lift_tray/gr00t_n1d6_detach_critic_input.patch"
+site_packages="$repo/.venv/lib/python3.12/site-packages"
+
+### 先检查；通过后才应用。-d 指向 site-packages，不是其下的 rlinf 子目录。
+patch --dry-run -p1 -d "$site_packages" -i "$patch_file" &&
+patch -p1 -d "$site_packages" -i "$patch_file"
