@@ -60,11 +60,11 @@ awk '
 
 ## 双卡训练（FSDP）
 
-在本目录执行，先按上面的快速开始设置 `SFT`。容器内需要可见 GPU `0` 和 `1`。设置 `CUDA_VISIBLE_DEVICES=0,1` 后，`run.sh` 会让 RLinf 在两张卡上各启动一个 actor、rollout 和仿真 worker；actor 使用 `full_shard` 分片，不需要另外启动 `torchrun`。现有 actor FP32 配置不变，global batch 为 `8`；下面的命令将每卡 micro batch 显式设为 `1`，先以较低的显存开销验证。
+在本目录执行，先按上面的快速开始设置 `SFT`。`train` 和 `check` 支持容器内按升序排列的相邻 GPU 编号，例如 `CUDA_VISIBLE_DEVICES=2,3` 或 `0,1`；`play` 仍用单卡。`run.sh` 会让 RLinf 在选中的两张卡上各启动一个 actor、rollout 和仿真 worker；actor 使用 `full_shard` 分片，不需要另外启动 `torchrun`。现有 actor FP32 配置不变，global batch 为 `8`。如果完整更新仍然显存不足，可先把 `ARENA_RLINF_MICRO_BATCH_SIZE` 降到 `1`。
 
 ```bash
 # 预检：只检查配置、GPU 和检查点，不运行训练。
-CUDA_VISIBLE_DEVICES=0,1 ARENA_RLINF_TRAIN_ENVS=2 \
+CUDA_VISIBLE_DEVICES=2,3 ARENA_RLINF_TRAIN_ENVS=4 ARENA_RLINF_MICRO_BATCH_SIZE=4 \
   bash run.sh check "$SFT"
 
 # 显存冒烟：跳过 critic-only 热身，确认完整 PPO 更新和保存能跑通。
