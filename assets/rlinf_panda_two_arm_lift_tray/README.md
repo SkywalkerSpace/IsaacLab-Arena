@@ -118,7 +118,8 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
 - 先看 `eval/success_once`、`eval/num_trajectories`、`eval/drop_failure` 和 `eval/timeout_failure`。默认 120 个 rollout 窗口；只做冒烟验证时显式设 `ARENA_RLINF_EVAL_ROLLOUTS=1`。
 - 原版 RLinf 不提供 `rollout/critic_explained_variance`，不要用单样本的 `train/critic/explained_variance` 判断 critic。修改版可用整批 EV 检查更新前的 value 预测，目标没有方差时 EV 不定义。value LR 默认 `5e-5`，actor LR 默认 `5e-6`，可分别用 `ARENA_RLINF_VALUE_LR`、`ARENA_RLINF_ACTOR_LR` 调整。
 - 默认固定 Flow-SDE 噪声 `0.30`，关闭退火和 proximal KL。可用 `ARENA_RLINF_NOISE_LEVEL=0.50` 做固定噪声对照。只有在加载修改版 RLinf 时才可开启 `ARENA_RLINF_NOISE_ANNEAL=true`（100 轮内从 `0.30` 降到 `0.20`）或设正的 `ARENA_RLINF_PROXIMAL_KL_BETA`（例如 `0.02`，约束当轮采样策略的偏移，**不是对初始 SFT checkpoint 的 KL**）。
-- 每局首次把任一物体放进托盘，且当步未终止，训练额外给一次 `+0.05`（`ARENA_RLINF_PLACEMENT_BONUS=0` 关闭）。拾取再放回不能重复得分；评估禁用塑形，训练与评估的成功率均独立读取原始任务判定。塑形开启时 `env/return` 不再等于 `env/success_once`。
+- 每个物体第一次超过其初始高度 `5 cm`，且当步未终止，训练给 `+0.05`（`ARENA_RLINF_PICKUP_BONUS=0` 关闭）。只检测高度，不检查接触或保持时间；同一个物体反复抬起不重复给分。
+- 每局首次把任一物体放进托盘，且当步未终止，训练额外给一次 `+0.05`（`ARENA_RLINF_PLACEMENT_BONUS=0` 关闭）。评估禁用这两项塑形奖励，训练与评估的成功率均独立读取原始任务判定。塑形开启时 `env/return` 不再等于 `env/success_once`。
 
 ## 单卡显存配置
 

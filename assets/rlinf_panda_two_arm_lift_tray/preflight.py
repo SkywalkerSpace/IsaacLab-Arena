@@ -133,6 +133,8 @@ def main() -> None:
         raise ValueError("Train window must be a positive multiple of 16 and chunks/round must divide into PPO batches")
     if not 0.0 <= cfg.env.train.placement_bonus < 1.0:
         raise ValueError("ARENA_RLINF_PLACEMENT_BONUS must be in [0, 1)")
+    if not 0.0 <= cfg.env.train.pickup_bonus < 1.0:
+        raise ValueError("ARENA_RLINF_PICKUP_BONUS must be in [0, 1)")
     if cfg.actor.optim.critic_warmup_steps < 0 or cfg.algorithm.proximal_kl_beta < 0:
         raise ValueError("Critic warmup steps and proximal KL coefficient must be nonnegative")
     if cfg.env.eval.rollout_epoch <= 0 or cfg.env.eval.seed < 0:

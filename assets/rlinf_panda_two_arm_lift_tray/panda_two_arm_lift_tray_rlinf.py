@@ -126,6 +126,7 @@ def _make_sim(
     camera_size: int,
     sim_device: str,
     placement_bonus: float,
+    pickup_bonus: float,
 ) -> tuple:
     """Construct Arena inside the spawned Isaac Sim process, not the Ray worker."""
     from isaaclab.app import AppLauncher
@@ -143,7 +144,7 @@ def _make_sim(
             PandaTwoArmLiftTrayEnvironmentCfg,
         )
 
-        from isaaclab_arena_environments.gr1_two_arm_lift_tray_environment import _object_in_pot
+        from isaaclab_arena_environments.gr1_two_arm_lift_tray_environment import _object_in_pot, _object_lifted
 
         panda_cfg = PandaTwoArmLiftTrayEnvironmentCfg(
             control_mode="joint",
@@ -204,6 +205,31 @@ def _make_sim(
                 self._paid |= bonus
                 return bonus.float()
 
+        class FirstPickupBonus(ManagerTermBase):
+            """Pay once per object per episode when it first clears the pickup height."""
+
+            def __init__(self, cfg, env):
+                super().__init__(cfg, env)
+                self._objects = (SceneEntityCfg("obj0"), SceneEntityCfg("obj1"))
+                self._min_heights = tuple(
+                    env.scene[obj.name].cfg.init_state.pos[2] + panda_cfg.pickup_height for obj in self._objects
+                )
+                self._paid = torch.zeros((env.num_envs, len(self._objects)), dtype=torch.bool, device=env.device)
+
+            def reset(self, env_ids=None):
+                if env_ids is None:
+                    self._paid.zero_()
+                else:
+                    self._paid[env_ids] = False
+
+            def __call__(self, env):
+                lifted = torch.stack(
+                    [_object_lifted(env, obj, height) for obj, height in zip(self._objects, self._min_heights)], dim=1
+                )
+                bonus = lifted & ~self._paid & ~env.termination_manager.dones[:, None]
+                self._paid |= bonus
+                return bonus.float().sum(dim=1)
+
         control_dt = cfg.sim.dt * cfg.decimation
 
         @configclass
@@ -211,6 +237,7 @@ def _make_sim(
             # The reward manager multiplies by the control timestep.
             success = RewardTermCfg(func=success_reward, weight=1.0 / control_dt)
             first_placement = RewardTermCfg(func=FirstPlacementBonus, weight=placement_bonus / control_dt)
+            first_pickup = RewardTermCfg(func=FirstPickupBonus, weight=pickup_bonus / control_dt)
 
         cfg.rewards = RewardsCfg()
         cfg.compute_final_obs = True
@@ -268,6 +295,7 @@ def _env_class():
                 self.cfg.camera_size,
                 sim_device=self.cfg.get("sim_device", "cuda:0"),
                 placement_bonus=self.cfg.get("placement_bonus", 0.0),
+                pickup_bonus=self.cfg.get("pickup_bonus", 0.0),
             )
 
         def _wrap_obs(self, obs):

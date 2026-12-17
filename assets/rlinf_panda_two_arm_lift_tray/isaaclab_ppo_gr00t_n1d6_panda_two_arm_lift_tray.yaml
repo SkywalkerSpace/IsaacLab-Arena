@@ -67,6 +67,7 @@ env:
     total_num_envs: ${oc.decode:${oc.env:ARENA_RLINF_TRAIN_ENVS,4}}
     seed: 42
     placement_bonus: ${oc.decode:${oc.env:ARENA_RLINF_PLACEMENT_BONUS,0.05}}
+    pickup_bonus: ${oc.decode:${oc.env:ARENA_RLINF_PICKUP_BONUS,0.05}}
     rollout_epoch: 1
     group_size: 1
     auto_reset: true
@@ -94,6 +95,7 @@ env:
     rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_EVAL_ROLLOUTS,120}}
     seed: ${oc.decode:${oc.env:ARENA_RLINF_EVAL_SEED,43}}
     placement_bonus: 0.0
+    pickup_bonus: 0.0
     is_eval: true
     sim_device: ${oc.env:ARENA_RLINF_SIM_DEVICE,cuda:0}
     episode_video: ${oc.decode:${oc.env:ARENA_RLINF_EPISODE_VIDEO,false}}
