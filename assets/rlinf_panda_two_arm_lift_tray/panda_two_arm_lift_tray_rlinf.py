@@ -5,6 +5,7 @@
 
 """Arena bimanual Panda lift-tray bridge for RLinf 0.3.0 and GR00T N1.6."""
 
+import logging
 from functools import partial
 from pathlib import Path
 
@@ -409,11 +410,43 @@ def _env_class():
     return PandaTwoArmLiftTrayEnv
 
 
+def _train_action_and_value_heads_only(model: torch.nn.Module) -> None:
+    """Freeze the policy outside the action head, which contains the PPO value head."""
+    action_head = model.action_head
+    value_head = getattr(action_head, "value_head", None)
+    if value_head is None:
+        raise ValueError("Head-only PPO requires action_head.value_head.")
+
+    model.requires_grad_(False)
+    action_head.requires_grad_(True)
+
+    head_params = sum(param.numel() for param in action_head.parameters())
+    value_params = sum(param.numel() for param in value_head.parameters())
+    frozen_params = sum(param.numel() for param in model.parameters() if not param.requires_grad)
+    logging.getLogger(__name__).info(
+        "Head-only PPO: action head=%s trainable, value head=%s trainable, outside heads=%s frozen",
+        f"{head_params - value_params:,}",
+        f"{value_params:,}",
+        f"{frozen_params:,}",
+    )
+
+
+def _build_gr00t_n1d6(cfg, torch_dtype: torch.dtype) -> torch.nn.Module:
+    from rlinf.models.embodiment.gr00t.gr00t_n1d6 import get_model
+
+    model = get_model(cfg, torch_dtype)
+    if cfg.get("freeze_vl_backbone", False):
+        _train_action_and_value_heads_only(model)
+    return model
+
+
 def register() -> None:
-    """Register the task and converters in every RLinf worker."""
+    """Register the task, converters, and opt-in head-only builder in RLinf workers."""
     from rlinf.envs.isaaclab import REGISTER_ISAACLAB_ENVS
+    from rlinf.models import register_model
     from rlinf.models.embodiment.gr00t.simulation_io import ACTION_CONVERSION_N1D6, OBS_CONVERSION
 
+    register_model("gr00t_n1d6", _build_gr00t_n1d6, force=True)
     OBS_CONVERSION[CONVERTER] = convert_observations
     ACTION_CONVERSION_N1D6[CONVERTER] = convert_actions
     if TASK_ID not in REGISTER_ISAACLAB_ENVS:

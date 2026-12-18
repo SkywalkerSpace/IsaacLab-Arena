@@ -156,6 +156,10 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
 
 ## 显存配置
 
+默认 `actor.model.freeze_vl_backbone: true`。Actor 加载 SFT 权重后、FSDP 包装前冻结整个 VL backbone（包括 SFT 可能训练过的顶部 LLM 层），只把 `action_head` 及其内置的 `value_head` 设为可训练。Critic warmup 期间仍只更新 value head；之后两个 head 一起更新。启动时可查 `Head-only PPO` 日志确认参数量，rollout 和独立评估的前向不变。
+
+冻结可省掉 VL 的梯度、优化器状态和反传激活，不会省掉 VL 权重和前向，也不会降低 Isaac Lab 的渲染显存。首次切换到冻结配置时从原 SFT 权重开始新的 PPO 训练，不要用 `ARENA_RLINF_RESUME_DIR` 恢复旧的未冻结 PPO 优化器：参数组和 FSDP 包装已变更。
+
 使用单卡时，`CUDA_VISIBLE_DEVICES` 接受一个容器内的 GPU 编号（默认 `0`）。例如 `CUDA_VISIBLE_DEVICES=3` 会把 worker 放到编号 `3` 的卡上；worker 内只看到这张卡，所以日志仍可能显示 `cuda:0`。
 如果容器本身只暴露了宿主机的一张卡，请用容器内的编号，不要直接照搬宿主机编号。双卡命令见[双卡训练](#双卡训练fsdp)。
 

@@ -95,7 +95,7 @@ env:
     <<: *panda_env
     total_num_envs: 1
     max_steps_per_rollout_epoch: 512
-    rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_EVAL_ROLLOUTS,120}}
+    rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_EVAL_ROLLOUTS,50}}
     seed: ${oc.decode:${oc.env:ARENA_RLINF_EVAL_SEED,43}}
     placement_bonus: 0.0
     pickup_bonus: 0.0
@@ -124,6 +124,8 @@ actor:
     precision: bf16
     trust_remote_code: true
     is_lora: false
+    # Freeze everything outside action_head (including the entire VL backbone) before FSDP.
+    freeze_vl_backbone: true
     embodiment_tag: new_embodiment
     obs_converter_type: arena_sharpa_panda_dual_arm
     action_dim: 46
@@ -175,6 +177,8 @@ actor:
     gradient_checkpointing: ${oc.decode:${oc.env:ARENA_RLINF_GRAD_CHECKPOINTING,true}}
     gradient_checkpointing_use_reentrant: false
     wrap_policy:
+      # Keep frozen VL parameters out of the trainable FSDP flat parameters.
+      module_classes_to_wrap: [EagleBackbone]
       transformer_layer_cls_to_wrap:
         - Qwen3DecoderLayer
         - Siglip2EncoderLayer
@@ -194,6 +198,7 @@ rollout:
   pipeline_stage_num: 1
   model:
     <<: *panda_model
+    freeze_vl_backbone: false # The head-only optimizer policy applies only to the training actor.
 
 weight_syncer:
   type: bucket
