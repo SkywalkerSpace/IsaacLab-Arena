@@ -12,15 +12,10 @@ hydra:
     dir: .
   output_subdir: null
 
-# cluster:
-#   num_nodes: 1
-#   component_placement:
-#     # run.sh translates the CUDA mask into an RLinf placement (e.g. 0,1 -> 0-1).
-#     actor,env,rollout: ${oc.env:ARENA_RLINF_GPU_PLACEMENT,${oc.env:CUDA_VISIBLE_DEVICES,0}}
-
 cluster:
   num_nodes: 1
   component_placement:
+    # actor,env,rollout: ${oc.env:ARENA_RLINF_GPU_PLACEMENT,${oc.env:CUDA_VISIBLE_DEVICES,0}}
     actor: 2
     env,rollout: 3
 

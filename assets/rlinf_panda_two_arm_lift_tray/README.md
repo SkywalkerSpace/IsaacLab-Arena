@@ -68,7 +68,7 @@ CUDA_VISIBLE_DEVICES=2,3 ARENA_RLINF_TRAIN_ENVS=4 ARENA_RLINF_MICRO_BATCH_SIZE=4
   bash run.sh check "$SFT"
 
 # 显存冒烟：跳过 critic-only 热身，确认完整 PPO 更新和保存能跑通。
-CUDA_VISIBLE_DEVICES=2,3 ARENA_RLINF_TRAIN_ENVS=4 ARENA_RLINF_CAMERA_SIZE=512 ARENA_RLINF_MICRO_BATCH_SIZE=4 \
+  CUDA_VISIBLE_DEVICES=2,3 ARENA_RLINF_TRAIN_ENVS=2 ARENA_RLINF_CAMERA_SIZE=256 ARENA_RLINF_MICRO_BATCH_SIZE=1 \
   ARENA_RLINF_CRITIC_WARMUP_STEPS=0 bash run.sh train "$SFT" --max_iterations 2
 
 # 正式训练：从同一 SFT 重新开始，保留配置的 critic 热身。
@@ -77,6 +77,8 @@ CUDA_VISIBLE_DEVICES=2,3 ARENA_RLINF_TRAIN_ENVS=4 ARENA_RLINF_CAMERA_SIZE=512 AR
 ```
 
 双卡训练的环境总数必须能被 `2` 整除（`2` 表示每卡一个环境）。用 `nvidia-smi -l 1` 确认两张卡都在使用，并检查日志是否完成 PPO 更新和保存。单独评估仍用一张卡，例如 `CUDA_VISIBLE_DEVICES=0 ARENA_RLINF_CAMERA_SIZE=256 bash run.sh play "$SFT" --num_envs 1`；对比 SFT 和 PPO 时用相同分辨率。
+
+如果在环境初始化的 `rebuild_cuda_tensor` 处遇到 `pidfd_getfd: Operation not permitted`，先按上面的冒烟命令取消 CUDA allocator 配置。`expandable_segments:True` 会让 PyTorch 在跨进程共享这类 CUDA 显存时使用 `pidfd_getfd`，该调用可能被容器或主机的安全策略拒绝。如果复用已有 Ray 实例，也要确认 worker 没有从 Ray 启动环境继承旧设置。`check` 不会启动仿真子进程，不能验证这条路径。
 
 ## 对齐 Arena SFT 与 RLinf play
 
