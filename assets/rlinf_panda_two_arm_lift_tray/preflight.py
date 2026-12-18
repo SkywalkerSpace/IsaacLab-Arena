@@ -144,6 +144,9 @@ def main() -> None:
         raise ValueError("ARENA_RLINF_PICKUP_BONUS must be in [0, 1)")
     if cfg.actor.optim.critic_warmup_steps < 0 or cfg.algorithm.proximal_kl_beta < 0:
         raise ValueError("Critic warmup steps and proximal KL coefficient must be nonnegative")
+    val_interval = cfg.runner.val_check_interval
+    if 0 < val_interval and 0 < cfg.runner.save_interval and cfg.runner.save_interval % val_interval:
+        raise ValueError("RLinf requires runner.save_interval to be a multiple of ARENA_RLINF_VAL_CHECK_INTERVAL")
     if cfg.env.eval.rollout_epoch <= 0 or cfg.env.eval.seed < 0:
         raise ValueError("Evaluation requires a positive window count and a nonnegative seed")
     head = cfg.actor.model.rl_head_config
@@ -170,6 +173,14 @@ def main() -> None:
     from rlinf.models.embodiment.gr00t.gr00t_n1d6.gr00t_action_model import GR00T_N1_6_ForRLActionPrediction
     from rlinf.models.embodiment.gr00t.simulation_io import ACTION_CONVERSION_N1D6, OBS_CONVERSION
 
+    if cfg.algorithm.pre_update_logprob_diagnostics:
+        from rlinf.workers.actor.fsdp_actor_worker import EmbodiedFSDPActor
+
+        if "pre_update_samples" not in signature(EmbodiedFSDPActor.train_micro_batch).parameters:
+            raise RuntimeError(
+                "Pre-update log-prob diagnostics require patched RLinf. "
+                "Set RLINF_ROOT or ARENA_RLINF_LOGPROB_DIAGNOSTICS=false."
+            )
     if head.noise_anneal and not callable(getattr(GR00T_N1_6_ForRLActionPrediction, "set_global_step", None)):
         raise RuntimeError("Flow-SDE annealing requires patched RLinf. Set RLINF_ROOT or ARENA_RLINF_NOISE_ANNEAL=false.")
     if cfg.algorithm.proximal_kl_beta > 0:

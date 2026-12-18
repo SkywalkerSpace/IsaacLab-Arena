@@ -24,8 +24,9 @@ usage() {
         'Training: pickup bonus is off; ARENA_RLINF_PLACEMENT_BONUS defaults to 0.05.' \
         'For train on RAM-limited nodes: ARENA_RLINF_LOW_RAM=1 defaults to 128 steps and a smaller local Ray worker pool.' \
         'For train: ARENA_RLINF_LOG_DIR sets the root under which logs/rlinf is written (default: LAB_ROOT).' \
-        'For train: --max_iterations N sets the total iteration limit; saves every 5 iterations and at the end, after warmup.' \
-        'For train: only the latest two checkpoints from the current run are retained.' \
+        'For train: --max_iterations N sets the total iteration limit; evaluates and saves every 10 iterations and at the end (saving starts after warmup).' \
+        'For train: ARENA_RLINF_VAL_CHECK_INTERVAL=-1 disables in-training evaluation; keeps steps 10/20/30 plus the latest two saves.' \
+        'For train: ARENA_RLINF_LOGPROB_DIAGNOSTICS=true logs the first PPO batch before each round update (requires patched RLinf).' \
         'Training: ARENA_RLINF_GRAD_CHECKPOINTING (true/false, default: true).' \
         'Task options: ARENA_RLINF_INSTRUCTION (match SFT), ARENA_RLINF_RANDOMIZE (true/false).'
 }

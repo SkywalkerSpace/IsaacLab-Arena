@@ -35,12 +35,12 @@ unset ARENA_RLINF_EVAL_WEIGHTS ARENA_RLINF_RESUME_DIR
 
 
 bash run.sh check "$SFT"  # 检查运行环境、模型和任务配置，不启动训练或评估
-ARENA_RLINF_SIM_DEVICE=cpu bash run.sh play "$SFT" --num_envs 1 --video  # 评估 SFT 策略
+ARENA_RLINF_SIM_DEVICE=gpu bash run.sh play "$SFT" --num_envs 1 --video  # 评估 SFT 策略
 ARENA_RLINF_EVAL_WEIGHTS="$STEP/actor/model_state_dict/full_weights.pt" \
-  ARENA_RLINF_SIM_DEVICE=cpu bash run.sh play "$SFT" --num_envs 1 --video  # 评估 PPO 策略
+  ARENA_RLINF_SIM_DEVICE=gpu bash run.sh play "$SFT" --num_envs 1 --video  # 评估 PPO 策略
 # 使用本地修改版 RLinf，以整轮样本记录 explained variance。
 export RLINF_ROOT=/path/to/RLinf
-bash run.sh train "$SFT" --max_iterations 10  # 从 SFT 开始，评估第 5、10 轮
+bash run.sh train "$SFT" --max_iterations 10  # 从 SFT 开始，在第 10 轮评估并保存
 
 # 续训时，先将 STEP 改为上面这次 16 步训练的 global_step_50 目录
 ARENA_RLINF_RESUME_DIR="$STEP" bash run.sh train "$SFT" --max_iterations 500
@@ -103,7 +103,7 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
 每轮采样一个 rollout 窗口，`algorithm.update_epoch` 保持为 1（对当轮数据做一遍 PPO 更新）。任务单局最多 500 步（50 Hz × 10 秒），
 所以选 512 个环境步作为采样窗口，即每个环境每轮 32 个动作块。窗口结束不等于 episode 结束；如果所有环境都在块内提前终止，可以少执行几步。
 自定义 `ARENA_RLINF_TRAIN_STEPS` 时，窗口长度须是 16 的正倍数，并且每轮采集的动作块样本数（窗口长度 ÷ 16 × 训练环境数）须能被默认 PPO batch size 8 整除。
-热身结束后默认每 5 轮和训练结束时保存 checkpoint，只保留最近两份。先跑 10 轮可直接评估第 5、10 轮；若继续训练，先记下要比较的 checkpoint 路径。
+默认每 10 轮和训练结束时评估；热身结束后按同样节奏保存。滚动清理时固定保留第 10、20、30 轮以及最近两份 checkpoint。训练内评估用于早期筛查；和 SFT 正式对照用下面同一套 `play` 设置。
 这个预算参考了 [NVIDIA Isaac Lab 的 Trocar 示例](https://docs.nvidia.com/isaaclab/3.0/experimental-features/rl-post-training-for-vla-models)
 和 [RLinf 的 GR00T N1.6 PPO 示例](https://rlinf.readthedocs.io/zh-cn/latest/rst_source/examples/embodied/gr00t.html)，
 但不直接套用 LIBERO 的 `Step500`：这里的任务长度和并行环境数不同。
@@ -117,25 +117,33 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
    ARENA_RLINF_EVAL_ROLLOUTS="$EVAL_WINDOWS" bash run.sh play "$SFT" --num_envs "$EVAL_ENVS"
    ```
 
-2. **运行主实验**。不确定训练峰值时，先跑 `ARENA_RLINF_CRITIC_WARMUP_STEPS=0 bash run.sh train "$SFT" --max_iterations 1` 测采样、更新和保存；正式对比从同一 SFT 重新开始。若要保留第 10 轮与第 50 轮比较，可先训练到第 10 轮，再从该目录续训至第 50 轮，避免第 10 轮被滚动清理。
+2. **先查首批 log-prob，再运行降 LR 对照**。使用包含诊断的 RLinf 源码，并保持与绿线相同的采样、精度、噪声与奖励设置。先用默认 critic 热身跑一轮诊断（不更新 actor，不续训）：
 
    ```bash
-   bash run.sh train "$SFT" --max_iterations 10
-   CKPT_10=/path/to/first-run/checkpoints/global_step_10
-   ARENA_RLINF_RESUME_DIR="$CKPT_10" bash run.sh train "$SFT" --max_iterations 50
+   export RLINF_ROOT=/path/to/patched/RLinf
+   unset ARENA_RLINF_RESUME_DIR ARENA_RLINF_EVAL_WEIGHTS
+   ARENA_RLINF_LOGPROB_DIAGNOSTICS=true ARENA_RLINF_VAL_CHECK_INTERVAL=-1 \
+     bash run.sh train "$SFT" --max_iterations 1
    ```
 
-3. **用同一设置评估 PPO**。按各次 `[INFO] Logging to:` 找到第 10 轮和第 50 轮的 checkpoint 绝对路径。续训写入新运行目录，不会清理第 10 轮的续训来源。保持 SFT 与 PPO 的相机分辨率、并行数、窗口数和随机化设置一致：
+   `train/actor/pre_update_*` 只统计**每轮首次 optimizer 更新前**的一个全局 batch（所有 microbatch 和 actor ranks），使用 PPO 的 chunk 聚合和有效样本 mask，对未裁剪的 `new_logprob - old_logprob` 记录绝对值 P50/P95、ratio 超出 PPO 裁剪区间的比例，以及有效和非有限样本数。指标在该轮结束时写出。默认全局 batch 只有 8，单轮比例较粗；如果多轮持续偏离或出现非有限值，先查 actor 重算和 rollout 同步，不要直接改 LR。确认一致性后，从同一 SFT 重新启动，只改 actor LR：
 
    ```bash
-   CKPT_50=/path/to/resumed-run/checkpoints/global_step_50
-   for CKPT in "$CKPT_10" "$CKPT_50"; do
-     ARENA_RLINF_EVAL_WEIGHTS="$CKPT/actor/model_state_dict/full_weights.pt" \
+   ARENA_RLINF_LOGPROB_DIAGNOSTICS=true ARENA_RLINF_ACTOR_LR=5e-7 \
+     bash run.sh train "$SFT" --max_iterations 30
+   ```
+
+3. **用同一设置评估 PPO**。按 `[INFO] Logging to:` 找到本次运行的 `checkpoints/` 绝对路径。保持 SFT 与 PPO 的相机分辨率、并行数、窗口数和随机化设置一致：
+
+   ```bash
+   CKPT_ROOT=/path/to/run/checkpoints
+   for STEP in 10 20 30; do
+     ARENA_RLINF_EVAL_WEIGHTS="$CKPT_ROOT/global_step_$STEP/actor/model_state_dict/full_weights.pt" \
        ARENA_RLINF_EVAL_ROLLOUTS="$EVAL_WINDOWS" bash run.sh play "$SFT" --num_envs "$EVAL_ENVS"
    done
    ```
 
-记录三个策略的 `eval/success_once` 和 `eval/num_trajectories`，报告第 50 轮相对 SFT 的成功率差（百分点）；第 10 轮用于看趋势。
+记录 SFT 和三个 PPO checkpoint 的 `eval/success_once`、`eval/num_trajectories` 和 `eval/timeout_failure`，报告各轮相对 SFT 的成功率差（百分点）。
 如果某组不足 100 局，用更多窗口重跑各组；如果只领先几个百分点，不要仅凭一次评估下结论。同一组对比保持 `ARENA_RLINF_EVAL_SEED`、初始姿态、设备和并行数一致；并行 reset 顺序可能不同，等 seed 不代表逐局布局严格配对。
 
 ### 新配方与消融
@@ -218,7 +226,7 @@ ARENA_RLINF_VIDEO_DIR=/path/to/eval-videos bash run.sh play "$SFT" --num_envs 4 
 ARENA_RLINF_LOG_DIR=/path/to/training-output bash run.sh train "$SFT"
 ```
 
-训练产物不会写回原始 SFT 目录。热身后，每 5 轮及训练结束时保存。每次成功保存后仅保留本次运行最近的 2 个 checkpoint，不清理其他运行目录或续训来源。例如第 50 轮的路径如下：
+训练产物不会写回原始 SFT 目录。热身后，每 10 轮及训练结束时保存。保留本次运行第 10、20、30 轮及最近两份 checkpoint，不清理其他运行目录或续训来源。例如第 50 轮的路径如下：
 
 ```text
 <LAB_ROOT>/logs/rlinf/<时间戳>-panda_two_arm_lift_tray/

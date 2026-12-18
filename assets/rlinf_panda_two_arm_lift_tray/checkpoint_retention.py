@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Keep the latest two checkpoints from the current Panda training run."""
+"""Keep the latest two checkpoints and comparison milestones from the current run."""
 
 from functools import wraps
 from pathlib import Path
@@ -39,10 +39,12 @@ def install_checkpoint_retention() -> None:
         saved = vars(runner).setdefault("_arena_saved_checkpoints", [])
         if checkpoint not in saved:
             saved.append(checkpoint)
-        while len(saved) > 2:
-            oldest = saved[0]
-            rmtree(oldest)
-            saved.pop(0)
-            runner.logger.info(f"Removed old checkpoint: {oldest}")
+        milestones = {f"global_step_{step}" for step in cfg.runner.get("retain_checkpoint_steps", [])}
+        for old_checkpoint in saved[:-2]:
+            if old_checkpoint.name in milestones:
+                continue
+            rmtree(old_checkpoint)
+            saved.remove(old_checkpoint)
+            runner.logger.info(f"Removed old checkpoint: {old_checkpoint}")
 
     EmbodiedRunner._save_checkpoint = save_and_prune
