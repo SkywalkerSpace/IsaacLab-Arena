@@ -121,7 +121,7 @@ actor:
     model_type: gr00t_n1d6
     model_path: ${oc.env:ARENA_RLINF_MODEL_PATH}
     processor_path: ${oc.env:ARENA_RLINF_PROCESSOR_PATH}
-    precision: fp32
+    precision: bf16
     trust_remote_code: true
     is_lora: false
     embodiment_tag: new_embodiment
@@ -182,15 +182,10 @@ actor:
         - TimestepEncoder
         - TimestepEmbedding
         - ValueHead
-    # Keep FP32 master weights, but match the BF16 rollout forward path.
     mixed_precision:
-      param_dtype: bf16
-      reduce_dtype: fp32
-      buffer_dtype: bf16
-      # Cast at nested FSDP boundaries, including the GR00T timestep MLP.
-      cast_forward_inputs: true
-    amp_autocast:
-      enabled: false
+      param_dtype: ${actor.model.precision}
+      reduce_dtype: ${actor.model.precision}
+      buffer_dtype: ${actor.model.precision}
 
 rollout:
   group_name: RolloutGroup
@@ -199,7 +194,6 @@ rollout:
   pipeline_stage_num: 1
   model:
     <<: *panda_model
-    precision: bf16
 
 weight_syncer:
   type: bucket
