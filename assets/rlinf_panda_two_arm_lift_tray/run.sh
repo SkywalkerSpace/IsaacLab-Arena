@@ -19,12 +19,12 @@ usage() {
         'For play --video: ARENA_RLINF_VIDEO_DIR sets the output root (use an absolute path).' \
         'Train and play both execute 16-step action chunks, like Arena SFT.' \
         'Memory: ARENA_RLINF_CAMERA_SIZE (512 px), ARENA_RLINF_TRAIN_ENVS (4), ARENA_RLINF_TRAIN_STEPS (512 env steps per env per iteration; multiple of 16).' \
-        'Training: ARENA_RLINF_CRITIC_WARMUP_STEPS defaults to 32 optimizer updates (fresh runs only).' \
-        'Training: fixed ARENA_RLINF_NOISE_LEVEL defaults to 0.30; annealing and proximal KL are off by default.' \
-        'Training: ARENA_RLINF_PICKUP_BONUS and ARENA_RLINF_PLACEMENT_BONUS each default to 0.05; set either to 0 to disable it.' \
+        'Training: ARENA_RLINF_CRITIC_WARMUP_STEPS defaults to 64 optimizer updates (fresh runs only).' \
+        'Training: fixed ARENA_RLINF_NOISE_LEVEL defaults to 0.20; annealing and proximal KL are off by default.' \
+        'Training: pickup bonus is off; ARENA_RLINF_PLACEMENT_BONUS defaults to 0.05.' \
         'For train on RAM-limited nodes: ARENA_RLINF_LOW_RAM=1 defaults to 128 steps and a smaller local Ray worker pool.' \
         'For train: ARENA_RLINF_LOG_DIR sets the root under which logs/rlinf is written (default: LAB_ROOT).' \
-        'For train: --max_iterations N sets the total iteration limit (default: 50); saves every 50 iterations and at the end.' \
+        'For train: --max_iterations N sets the total iteration limit; saves every 5 iterations and at the end, after warmup.' \
         'For train: only the latest two checkpoints from the current run are retained.' \
         'Training: ARENA_RLINF_GRAD_CHECKPOINTING (true/false, default: true).' \
         'Task options: ARENA_RLINF_INSTRUCTION (match SFT), ARENA_RLINF_RANDOMIZE (true/false).'
