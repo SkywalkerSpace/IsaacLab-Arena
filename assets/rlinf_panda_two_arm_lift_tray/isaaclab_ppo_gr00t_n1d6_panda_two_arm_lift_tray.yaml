@@ -15,18 +15,18 @@ hydra:
 cluster:
   num_nodes: 1
   component_placement:
-    # actor,env,rollout: ${oc.env:ARENA_RLINF_GPU_PLACEMENT,${oc.env:CUDA_VISIBLE_DEVICES,0}}
-    actor: 2
-    env,rollout: 3
+    actor: ${oc.env:ARENA_RLINF_ACTOR_DEVICE,2}
+    env,rollout: ${oc.env:ARENA_RLINF_ROLLOUT_DEVICE,3}
 
 runner:
   task_type: embodied
   only_eval: false
   max_epochs: 500
   max_steps: -1
-  val_check_interval: ${oc.decode:${oc.env:ARENA_RLINF_VAL_CHECK_INTERVAL,10}}
+  # Evaluate checkpoints separately to avoid keeping an extra simulator on the rollout GPU.
+  val_check_interval: ${oc.decode:${oc.env:ARENA_RLINF_VAL_CHECK_INTERVAL,-1}}
   save_interval: 10
-  retain_checkpoint_steps: [10, 20, 30]
+  retain_checkpoint_steps: [20, 30]
   resume_dir: ${oc.env:ARENA_RLINF_RESUME_DIR,null}
   ckpt_path: ${oc.env:ARENA_RLINF_EVAL_WEIGHTS,null}
   eval_policy_path: ${runner.ckpt_path} # IsaacLab's CLI prints this field; RLinf 0.3.0 loads ckpt_path.
@@ -43,7 +43,9 @@ algorithm:
   loss_type: actor_critic
   loss_agg_func: token-mean
   update_epoch: 1
-  pre_update_logprob_diagnostics: ${oc.decode:${oc.env:ARENA_RLINF_LOGPROB_DIAGNOSTICS,false}}
+  pre_update_logprob_diagnostics: ${oc.decode:${oc.env:ARENA_RLINF_LOGPROB_DIAGNOSTICS,true}}
+  # Reject a minibatch when its global approximate KL exceeds 1.5 × this target.
+  ppo_target_kl: ${oc.decode:${oc.env:ARENA_RLINF_PPO_TARGET_KL,0.01}}
   reward_type: chunk_level
   logprob_type: chunk_level
   entropy_type: chunk_level
@@ -71,7 +73,7 @@ env:
     seed: 42
     placement_bonus: ${oc.decode:${oc.env:ARENA_RLINF_PLACEMENT_BONUS,0.05}}
     pickup_bonus: ${oc.decode:${oc.env:ARENA_RLINF_PICKUP_BONUS,0.05}}
-    rollout_epoch: 1
+    rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_TRAIN_ROLLOUTS,5}}
     group_size: 1
     auto_reset: true
     ignore_terminations: false
@@ -111,10 +113,9 @@ env:
 actor:
   group_name: ActorGroup
   training_backend: fsdp
-  num_gpus: 1
-  # num_gpus: ${oc.decode:${oc.env:ARENA_RLINF_ACTOR_GPUS,1}}
-  micro_batch_size: ${oc.decode:${oc.env:ARENA_RLINF_MICRO_BATCH_SIZE,4}}
-  global_batch_size: 8
+  num_gpus: 1 # Dedicated actor GPU; the other GPU owns env and rollout.
+  micro_batch_size: ${oc.decode:${oc.env:ARENA_RLINF_MICRO_BATCH_SIZE,1}}
+  global_batch_size: ${oc.decode:${oc.env:ARENA_RLINF_GLOBAL_BATCH_SIZE,160}}
   seed: 1234
   enable_offload: false
   model: &panda_model
@@ -143,6 +144,7 @@ actor:
       - ExploreNoiseNet
     rl_head_config:
       add_value_head: true
+      compact_ppo_forward_inputs: true
       noise_method: flow_sde
       joint_logprob: false
       ignore_last: false
@@ -161,15 +163,17 @@ actor:
       value_vlm_mode: mean_token
       padding_value: 1024
   optim:
-    lr: ${oc.decode:${oc.env:ARENA_RLINF_ACTOR_LR,1.0e-6}}
+    # BF16 parameter storage can round much smaller AdamW updates to zero.
+    lr: ${oc.decode:${oc.env:ARENA_RLINF_ACTOR_LR,5.0e-5}}
     value_lr: ${oc.decode:${oc.env:ARENA_RLINF_VALUE_LR,5.0e-5}}
     adam_beta1: 0.9
     adam_beta2: 0.95
     adam_eps: 1.0e-8
     weight_decay: 0.01
     clip_grad: 1.0
-    # 64 optimizer steps = 4 rollout iterations with the default sampling budget.
-    critic_warmup_steps: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_STEPS,64}}
+    # Fixed 40 optimizer steps: 10 critic-only rounds at 4 updates per round.
+    critic_warmup_steps: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_STEPS,40}}
+    critic_warmup_min_explained_variance: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_MIN_EV,"null"}}
   fsdp_config:
     strategy: fsdp
     sharding_strategy: full_shard

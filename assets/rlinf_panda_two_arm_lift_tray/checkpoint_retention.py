@@ -20,13 +20,9 @@ def install_checkpoint_retention() -> None:
     def save_and_prune(runner) -> None:
         cfg = runner.cfg
         warmup = cfg.actor.optim.critic_warmup_steps
-        if warmup:
-            chunks_per_env = cfg.env.train.max_steps_per_rollout_epoch // cfg.actor.model.num_action_chunks
-            chunks_per_round = chunks_per_env * cfg.env.train.total_num_envs * cfg.env.train.rollout_epoch
-            updates_per_round = chunks_per_round // cfg.actor.global_batch_size * cfg.algorithm.update_epoch
-            if runner.global_step * updates_per_round < warmup:
-                runner.logger.info("Skipping checkpoint during critic-only warmup (not resumable in RLinf 0.3).")
-                return
+        if warmup and any(runner.actor.is_critic_warmup_active().wait()):
+            runner.logger.info("Skipping checkpoint during critic-only warmup (not resumable in RLinf 0.3).")
+            return
 
         # RLinf waits for the actor save to finish before returning from this method.
         save_checkpoint(runner)

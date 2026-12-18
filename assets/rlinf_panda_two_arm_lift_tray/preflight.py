@@ -126,18 +126,55 @@ def main() -> None:
         raise RuntimeError("The config requires a CUDA GPU with BF16 support")
     with initialize_config_dir(config_dir=str(Path(__file__).resolve().parent), version_base="1.1"):
         cfg = compose(config_name=CONFIG_NAME)
+    head = cfg.actor.model.rl_head_config
+    diagnostics_enabled = cfg.algorithm.pre_update_logprob_diagnostics
+    diagnostics_env = os.environ.get("ARENA_RLINF_LOGPROB_DIAGNOSTICS")
+    print(
+        f"PPO log-prob config: ARENA_RLINF_LOGPROB_DIAGNOSTICS={diagnostics_env!r} -> "
+        f"algorithm.pre_update_logprob_diagnostics={diagnostics_enabled}; "
+        f"joint_logprob={head.joint_logprob}, safe_get_logprob={head.safe_get_logprob}",
+        flush=True,
+    )
     steps = cfg.env.train.max_steps_per_rollout_epoch
     chunk = cfg.actor.model.num_action_chunks
     envs = cfg.env.train.total_num_envs
-    gpu_count = cfg.actor.num_gpus
-    if torch.cuda.device_count() < gpu_count:
-        raise ValueError(f"Expected {gpu_count} visible CUDA GPUs, found {torch.cuda.device_count()}")
-    if envs % gpu_count:
-        raise ValueError(f"ARENA_RLINF_TRAIN_ENVS must be divisible by the GPU count ({gpu_count})")
-    if cfg.actor.micro_batch_size <= 0 or cfg.actor.global_batch_size % (cfg.actor.micro_batch_size * gpu_count):
-        raise ValueError("PPO global batch size must be divisible by micro batch size times the GPU count")
-    if steps <= 0 or steps % chunk or envs <= 0 or (steps // chunk * envs) % cfg.actor.global_batch_size:
-        raise ValueError("Train window must be a positive multiple of 16 and chunks/round must divide into PPO batches")
+    actor_ranks = cfg.actor.num_gpus
+    placement = cfg.cluster.component_placement
+    actor_gpu, rollout_gpu = placement.actor, placement["env,rollout"]
+    gpu_count = torch.cuda.device_count()
+    required_gpus = len({actor_gpu, rollout_gpu})
+    if gpu_count < required_gpus:
+        raise ValueError(f"Split placement requires {required_gpus} visible CUDA GPUs; found {gpu_count}")
+    if envs <= 0 or envs % cfg.rollout.pipeline_stage_num:
+        raise ValueError("Train env count must be positive and divisible by the rollout pipeline stage count")
+    batch, micro_batch = cfg.actor.global_batch_size, cfg.actor.micro_batch_size
+    if min(batch, micro_batch) <= 0 or batch % (micro_batch * actor_ranks):
+        raise ValueError("PPO global batch size must be divisible by micro batch size times actor rank count")
+    windows = cfg.env.train.rollout_epoch
+    if steps <= 0 or steps % chunk or windows <= 0 or cfg.algorithm.update_epoch <= 0:
+        raise ValueError("Train steps must be a positive multiple of chunk length; both epoch counts must be positive")
+    chunks = steps // chunk * envs * windows
+    if chunks % batch:
+        raise ValueError(f"{chunks} chunks per round ({envs} envs × {windows} windows) must divide into batches of {batch}")
+    updates = chunks // batch * cfg.algorithm.update_epoch
+    print(
+        f"PPO budget: actor GPU {actor_gpu}, env/rollout GPU {rollout_gpu}; "
+        f"{envs} envs × {windows} windows × {steps} steps = {chunks} chunks/round, "
+        f"batch={batch}, microbatch={micro_batch}, {updates} optimizer batches/round; "
+        f"critic warmup={cfg.actor.optim.critic_warmup_steps} optimizer steps, "
+        f"EV gate={cfg.actor.optim.critic_warmup_min_explained_variance}, target KL={cfg.algorithm.ppo_target_kl}",
+        flush=True,
+    )
+    gib = 1024**3
+    for device in range(gpu_count):
+        free, total = torch.cuda.mem_get_info(device)
+        print(f"CUDA local {device}: {free / gib:.1f}/{total / gib:.1f} GiB free before worker launch", flush=True)
+    cgroup = Path("/sys/fs/cgroup")
+    if (cgroup / "memory.current").is_file() and (cgroup / "memory.max").is_file():
+        used = int((cgroup / "memory.current").read_text())
+        cap = (cgroup / "memory.max").read_text().strip()
+        limit = "unlimited" if cap == "max" else f"{int(cap) / gib:.1f} GiB"
+        print(f"Cgroup RAM: {used / gib:.1f} GiB used, limit={limit}", flush=True)
     if not 0.0 <= cfg.env.train.placement_bonus < 1.0:
         raise ValueError("ARENA_RLINF_PLACEMENT_BONUS must be in [0, 1)")
     if not 0.0 <= cfg.env.train.pickup_bonus < 1.0:
@@ -149,7 +186,6 @@ def main() -> None:
         raise ValueError("RLinf requires runner.save_interval to be a multiple of ARENA_RLINF_VAL_CHECK_INTERVAL")
     if cfg.env.eval.rollout_epoch <= 0 or cfg.env.eval.seed < 0:
         raise ValueError("Evaluation requires a positive window count and a nonnegative seed")
-    head = cfg.actor.model.rl_head_config
     if head.noise_anneal:
         start, end, duration = head.noise_params
         if not 0.0 < end <= start or duration <= 0:
@@ -173,14 +209,21 @@ def main() -> None:
     from rlinf.models.embodiment.gr00t.gr00t_n1d6.gr00t_action_model import GR00T_N1_6_ForRLActionPrediction
     from rlinf.models.embodiment.gr00t.simulation_io import ACTION_CONVERSION_N1D6, OBS_CONVERSION
 
-    if cfg.algorithm.pre_update_logprob_diagnostics:
+    min_ev = cfg.actor.optim.critic_warmup_min_explained_variance
+    target_kl = cfg.algorithm.ppo_target_kl
+    if not 0 <= target_kl < float("inf") or (min_ev is not None and not -float("inf") < min_ev <= 1):
+        raise ValueError("Target KL must be finite and nonnegative; the critic EV gate must be finite and at most 1")
+    if diagnostics_enabled or target_kl or cfg.actor.optim.critic_warmup_steps:
         from rlinf.workers.actor.fsdp_actor_worker import EmbodiedFSDPActor
 
-        if "pre_update_samples" not in signature(EmbodiedFSDPActor.train_micro_batch).parameters:
-            raise RuntimeError(
-                "Pre-update log-prob diagnostics require patched RLinf. "
-                "Set RLINF_ROOT or ARENA_RLINF_LOGPROB_DIAGNOSTICS=false."
-            )
+        required = {
+            "_summarize_logprob_batches": diagnostics_enabled,
+            "_global_batch_approx_kl": target_kl > 0,
+            "is_critic_warmup_active": cfg.actor.optim.critic_warmup_steps > 0,
+        }
+        missing = [name for name, enabled in required.items() if enabled and not callable(getattr(EmbodiedFSDPActor, name, None))]
+        if missing:
+            raise RuntimeError(f"Set RLINF_ROOT to the updated RLinf checkout; actor is missing: {', '.join(missing)}")
     if head.noise_anneal and not callable(getattr(GR00T_N1_6_ForRLActionPrediction, "set_global_step", None)):
         raise RuntimeError("Flow-SDE annealing requires patched RLinf. Set RLINF_ROOT or ARENA_RLINF_NOISE_ANNEAL=false.")
     if cfg.algorithm.proximal_kl_beta > 0:

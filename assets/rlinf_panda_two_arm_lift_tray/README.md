@@ -33,17 +33,14 @@ export STEP=/home/mayuhang/IsaacLab-Arena/models/logs/rlinf/20261216-04-11-42-pa
 
 unset ARENA_RLINF_EVAL_WEIGHTS ARENA_RLINF_RESUME_DIR
 
+CUDA_VISIBLE_DEVICES=2,3 bash run.sh check "$SFT"
+CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT" --num_envs 1 --video  # SFT 基线
+# 先按下节做双卡内存冒烟，再启动正式训练。
 
-bash run.sh check "$SFT"  # 检查运行环境、模型和任务配置，不启动训练或评估
-ARENA_RLINF_SIM_DEVICE=gpu bash run.sh play "$SFT" --num_envs 1 --video  # 评估 SFT 策略
-ARENA_RLINF_EVAL_WEIGHTS="$STEP/actor/model_state_dict/full_weights.pt" \
-  ARENA_RLINF_SIM_DEVICE=gpu bash run.sh play "$SFT" --num_envs 1 --video  # 评估 PPO 策略
-# 使用本地修改版 RLinf，以整轮样本记录 explained variance。
-export RLINF_ROOT=/path/to/RLinf
-bash run.sh train "$SFT" --max_iterations 10  # 从 SFT 开始，在第 10 轮评估并保存
-
-# 续训时，先将 STEP 改为上面这次 16 步训练的 global_step_50 目录
-ARENA_RLINF_RESUME_DIR="$STEP" bash run.sh train "$SFT" --max_iterations 500
+# 独立评估时，STEP 指向实际已保存的 PPO checkpoint 目录。
+STEP=/path/to/checkpoints/global_step_N
+CUDA_VISIBLE_DEVICES=3 ARENA_RLINF_EVAL_WEIGHTS="$STEP/actor/model_state_dict/full_weights.pt" \
+  bash run.sh play "$SFT" --num_envs 1 --video
 
 ```
 
@@ -61,25 +58,31 @@ awk '
 ' /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max
 ```
 
-## 双卡训练（FSDP）
+## 双卡训练
 
-在本目录执行，先按上面的快速开始设置 `SFT`。`train` 和 `check` 支持容器内按升序排列的相邻 GPU 编号，例如 `CUDA_VISIBLE_DEVICES=2,3` 或 `0,1`；`play` 仍用单卡。`run.sh` 会让 RLinf 在选中的两张卡上各启动一个 actor、rollout 和仿真 worker；actor 使用 `full_shard` 分片，不需要另外启动 `torchrun`。现有 actor FP32 配置不变，global batch 为 `8`。如果完整更新仍然显存不足，可先把 `ARENA_RLINF_MICRO_BATCH_SIZE` 降到 `1`。
+`CUDA_VISIBLE_DEVICES` 第一张卡跑 actor，第二张卡跑 Isaac Sim 和 rollout（默认 `2,3`，两卡机器用 `0,1`）。Actor 仍是一个 FSDP rank，不跨两张卡切分参数。`play` 只用一张卡。用 `ARENA_RLINF_TRAIN_ENVS` 而不是 `train --num_envs`，让预检和实际训练使用相同的采样预算。
 
 ```bash
-# 预检：只检查配置、GPU 和检查点，不运行训练。
-CUDA_VISIBLE_DEVICES=2,3 ARENA_RLINF_TRAIN_ENVS=4 ARENA_RLINF_MICRO_BATCH_SIZE=4 \
-  bash run.sh check "$SFT"
+export RLINF_ROOT=/path/to/updated/RLinf
+export CUDA_VISIBLE_DEVICES=2,3  # 两卡机器改为 0,1
+unset ARENA_RLINF_RESUME_DIR ARENA_RLINF_EVAL_WEIGHTS
 
-# 显存冒烟：跳过 critic-only 热身，确认完整 PPO 更新和保存能跑通。
-  CUDA_VISIBLE_DEVICES=2,3 ARENA_RLINF_TRAIN_ENVS=2 ARENA_RLINF_CAMERA_SIZE=256 ARENA_RLINF_MICRO_BATCH_SIZE=1 \
-  ARENA_RLINF_CRITIC_WARMUP_STEPS=0 bash run.sh train "$SFT" --max_iterations 2
+bash run.sh check "$SFT"  # 打印 GPU 可用显存、容器 RAM 和精确 batch 预算
 
-# 正式训练：从同一 SFT 重新开始，保留配置的 critic 热身。
-CUDA_VISIBLE_DEVICES=2,3 ARENA_RLINF_TRAIN_ENVS=4 ARENA_RLINF_CAMERA_SIZE=512 ARENA_RLINF_MICRO_BATCH_SIZE=4 \
-  bash run.sh train "$SFT" --max_iterations 100
+# 预检不会启动仿真。先做专用冒烟 run：跳过热身，检查 actor 反向和优化器显存。
+unset PYTORCH_ALLOC_CONF PYTORCH_CUDA_ALLOC_CONF  # 不依赖 expandable_segments 做跨进程相机 IPC
+ARENA_RLINF_LOW_RAM=1 ARENA_RLINF_CRITIC_WARMUP_STEPS=0 \
+  bash run.sh train "$SFT" --max_iterations 2
+
+# 确认采样和完整更新有余量后，用完整默认预算再做一次上述冒烟（不设 LOW_RAM）。
+# 正式实验从同一 SFT 开始，不恢复冒烟 checkpoint。
+bash run.sh train "$SFT" --max_iterations 30
+
+
+ARENA_RLINF_LOGPROB_DIAGNOSTICS=true ARENA_RLINF_ACTOR_LR=1e-6   bash run.sh train "$SFT" --max_iterations 30
 ```
 
-双卡训练的环境总数必须能被 `2` 整除（`2` 表示每卡一个环境）。用 `nvidia-smi -l 1` 确认两张卡都在使用，并检查日志是否完成 PPO 更新和保存。单独评估仍用一张卡，例如 `CUDA_VISIBLE_DEVICES=0 ARENA_RLINF_CAMERA_SIZE=256 bash run.sh play "$SFT" --num_envs 1`；对比 SFT 和 PPO 时用相同分辨率。
+`ARENA_RLINF_LOW_RAM=1` 把训练环境数从 4 调到 2、全局 batch 从 160 调到 80；每轮 320 个 chunk，仍是每轮 4 个优化 batch，默认第 11 轮开始更新 actor。它降低渲染和 rollout 缓存峰值，但不会降低 actor 固定的权重和优化器开销，不能保证任意 GPU/RAM 都不 OOM。用 `nvidia-smi -l 1` 和容器 `memory.current`/`memory.max` 覆盖采样、首次完整 actor 更新以及保存的阶段。SFT 和 PPO 独立评估时用相同的相机分辨率。
 
 如果在环境初始化的 `rebuild_cuda_tensor` 处遇到 `pidfd_getfd: Operation not permitted`，先按上面的冒烟命令取消 CUDA allocator 配置。`expandable_segments:True` 会让 PyTorch 在跨进程共享这类 CUDA 显存时使用 `pidfd_getfd`，该调用可能被容器或主机的安全策略拒绝。如果复用已有 Ray 实例，也要确认 worker 没有从 Ray 启动环境继承旧设置。`check` 不会启动仿真子进程，不能验证这条路径。
 
@@ -99,11 +102,11 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
 
 ## 主实验：PPO 是否优于 SFT
 
-默认 **4 个训练环境 × 每轮 512 环境步 × 50 轮 = 102,400 个名义采样步**，不是 102,400 个优化器步。每轮名义采样 128 个 chunk，做 16 次优化器更新；前 64 次更新只训练 value head（默认四轮）。热身期间不保存不可续训的 checkpoint；从已完成热身的 checkpoint 续训时不重做热身。只想检查一轮并测试保存时，用 `ARENA_RLINF_CRITIC_WARMUP_STEPS=0`。
-每轮采样一个 rollout 窗口，`algorithm.update_epoch` 保持为 1（对当轮数据做一遍 PPO 更新）。任务单局最多 500 步（50 Hz × 10 秒），
-所以选 512 个环境步作为采样窗口，即每个环境每轮 32 个动作块。窗口结束不等于 episode 结束；如果所有环境都在块内提前终止，可以少执行几步。
-自定义 `ARENA_RLINF_TRAIN_STEPS` 时，窗口长度须是 16 的正倍数，并且每轮采集的动作块样本数（窗口长度 ÷ 16 × 训练环境数）须能被默认 PPO batch size 8 整除。
-默认每 10 轮和训练结束时评估；热身结束后按同样节奏保存。滚动清理时固定保留第 10、20、30 轮以及最近两份 checkpoint。训练内评估用于早期筛查；和 SFT 正式对照用下面同一套 `play` 设置。
+默认 **4 环境 × 5 窗口 × 512 步 ÷ 16 = 640 chunk/轮**；全局 batch 160、microbatch 1、`update_epoch=1`，每轮计划 **4 次优化**。窗口不是 episode；30–50 条完成轨迹是目标，用 `env/num_trajectories` 验证。若完整配方有内存余量但轨迹偏少，可试 `ARENA_RLINF_TRAIN_ROLLOUTS=8 ARENA_RLINF_GLOBAL_BATCH_SIZE=256`（1024 chunk，仍为 4 次优化）。修改预算时检查 `envs × rollout_epoch × (steps/window ÷ 16)` 可被全局 batch 整除。
+
+默认前 **40 个优化步**只训练 value head；每轮 4 步时，热身固定为 **10 轮**，第 **11 轮**开始更新 actor。Rollout EV 只记录，不阻止解冻；只有显式把 `ARENA_RLINF_CRITIC_WARMUP_MIN_EV` 设为数值才重新启用门槛。改变每轮优化次数时按需调整 `ARENA_RLINF_CRITIC_WARMUP_STEPS`。仅作显存冒烟用 `ARENA_RLINF_CRITIC_WARMUP_STEPS=0`；从已完成热身的 checkpoint 续训时不重做热身。
+
+保持 BF16 参数存储和计算，Actor LR 以 `5e-5` 试跑（可用 `ARENA_RLINF_ACTOR_LR` 覆盖），value LR 仍为 `5e-5`，PPO clip 仍为 `±0.10`。这不保证每个参数都能跨过 BF16 舍入门槛；解冻后应检查 action head 权重是否实际变化。热身后，若当前全局 minibatch 的有符号 `approx_kl=-mean(log_ratio)` 超过 `1.5 × 0.01`，丢弃该批梯度并结束本轮优化，不回滚已执行更新。观察 `train/actor/optimizer_batches`、`kl_early_stop` 和 `train/critic/warmup_active`；在 actor 实际更新的轮次验收 `clip_fraction < 0.15`、`approx_kl` 约 `0.01`、`ratio_abs < 0.1`，不要用热身数据代替。默认关闭训练内评估以避免额外仿真显存，热身完成后每 10 轮及训练结束保存；用独立 `play` 比较 SFT 和 PPO。
 这个预算参考了 [NVIDIA Isaac Lab 的 Trocar 示例](https://docs.nvidia.com/isaaclab/3.0/experimental-features/rl-post-training-for-vla-models)
 和 [RLinf 的 GR00T N1.6 PPO 示例](https://rlinf.readthedocs.io/zh-cn/latest/rst_source/examples/embodied/gr00t.html)，
 但不直接套用 LIBERO 的 `Step500`：这里的任务长度和并行环境数不同。
@@ -126,30 +129,27 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
      bash run.sh train "$SFT" --max_iterations 1
    ```
 
-   `train/actor/pre_update_*` 只统计**每轮首次 optimizer 更新前**的一个全局 batch（所有 microbatch 和 actor ranks），使用 PPO 的 chunk 聚合和有效样本 mask，对未裁剪的 `new_logprob - old_logprob` 记录绝对值 P50/P95、ratio 超出 PPO 裁剪区间的比例，以及有效和非有限样本数。指标在该轮结束时写出。默认全局 batch 只有 8，单轮比例较粗；如果多轮持续偏离或出现非有限值，先查 actor 重算和 rollout 同步，不要直接改 LR。确认一致性后，从同一 SFT 重新启动，只改 actor LR：
+   启动时确认 preflight 和 actor 日志的 `algorithm.pre_update_logprob_diagnostics=True`，以及 `RLinf source` 指向预期的源码。`train/actor/pre_update_*` 保留首个全局 optimizer batch，`last_batch_*` 是最后一个 batch，`round_*` 汇总整轮（含首批和全部 actor ranks）。三组都用 PPO 的 chunk 聚合和有效样本 mask，统计未裁剪的 `new_logprob - old_logprob`：min/max/std、绝对值 P50/P95、有效/非有限/非零样本数和 ratio 越界比例。无有限样本时分布统计为 NaN。每轮结束时写入 TensorBoard，并在 actor 日志打印摘要。
 
-   ```bash
-   ARENA_RLINF_LOGPROB_DIAGNOSTICS=true ARENA_RLINF_ACTOR_LR=5e-7 \
-     bash run.sh train "$SFT" --max_iterations 30
-   ```
+   首批为 0 而后续有偏移是可观测的正常结果。`round_ratio_outside_clip_fraction` 检查 ratio 数值是否越界；PPO 的 `clip_fraction` 还取决于 advantage 的符号和是否选中裁剪分支，因此两者不要求相等。若首批多轮持续偏离或出现非有限值，先排查 actor 重算和 rollout 同步。确认后，从同一 SFT 开始用默认 `5e-5` 训练；若做 LR 单因素对照，其余设置保持相同。
 
 3. **用同一设置评估 PPO**。按 `[INFO] Logging to:` 找到本次运行的 `checkpoints/` 绝对路径。保持 SFT 与 PPO 的相机分辨率、并行数、窗口数和随机化设置一致：
 
    ```bash
    CKPT_ROOT=/path/to/run/checkpoints
-   for STEP in 10 20 30; do
+   for STEP in 20 30; do
      ARENA_RLINF_EVAL_WEIGHTS="$CKPT_ROOT/global_step_$STEP/actor/model_state_dict/full_weights.pt" \
        ARENA_RLINF_EVAL_ROLLOUTS="$EVAL_WINDOWS" bash run.sh play "$SFT" --num_envs "$EVAL_ENVS"
    done
    ```
 
-记录 SFT 和三个 PPO checkpoint 的 `eval/success_once`、`eval/num_trajectories` 和 `eval/timeout_failure`，报告各轮相对 SFT 的成功率差（百分点）。
+记录 SFT 和两个 PPO checkpoint 的 `eval/success_once`、`eval/num_trajectories` 和 `eval/timeout_failure`，报告各轮相对 SFT 的成功率差（百分点）。
 如果某组不足 100 局，用更多窗口重跑各组；如果只领先几个百分点，不要仅凭一次评估下结论。同一组对比保持 `ARENA_RLINF_EVAL_SEED`、初始姿态、设备和并行数一致；并行 reset 顺序可能不同，等 seed 不代表逐局布局严格配对。
 
 ### 新配方与消融
 
 - 先看 `eval/success_once`、`eval/num_trajectories`、`eval/drop_failure` 和 `eval/timeout_failure`。默认 120 个 rollout 窗口；只做冒烟验证时显式设 `ARENA_RLINF_EVAL_ROLLOUTS=1`。
-- 将 `RLINF_ROOT` 指向包含 EV 修复的 RLinf 源码，预检会打印实际导入位置。`train/critic/explained_variance` 汇总整轮的 microbatch 和 actor ranks；`rollout/critic_explained_variance` 则使用更新前的采样预测。整轮不足两个有效目标、目标无方差或输入含非有限值时，EV 仍未定义。未修改的 pip 版仍按微批记录训练 EV。value LR 默认 `5e-5`，actor LR 默认 `1e-6`。
+- 将 `RLINF_ROOT` 指向包含 EV 修复的 RLinf 源码，预检会打印实际导入位置。`train/critic/explained_variance` 汇总整轮的 microbatch 和 actor ranks；`rollout/critic_explained_variance` 则使用更新前的采样预测。整轮不足两个有效目标、目标无方差或输入含非有限值时，EV 仍未定义。未修改的 pip 版仍按微批记录训练 EV。value LR 默认 `5e-5`，actor LR 默认 `5e-5`。
 - 默认固定 Flow-SDE 噪声 `0.20`，关闭退火和 proximal KL。只有在加载修改版 RLinf 时才可开启 `ARENA_RLINF_NOISE_ANNEAL=true`（100 轮内从 `0.20` 降到 `0.10`）或设正的 `ARENA_RLINF_PROXIMAL_KL_BETA`（例如 `0.02`，约束当轮采样策略的偏移，**不是对初始 SFT checkpoint 的 KL**）。
 - 拾取奖励默认关闭；如设 `ARENA_RLINF_PICKUP_BONUS=0.05`，每个物体第一次超过初始高度 `5 cm` 且当步未终止时给 `+0.05`。只检测高度，不检查接触或保持时间。
 - 每局首次把任一物体放进托盘，且当步未终止，训练额外给一次 `+0.05`（`ARENA_RLINF_PLACEMENT_BONUS=0` 关闭）。评估禁用这两项塑形奖励，训练与评估的成功率均独立读取原始任务判定。塑形开启时 `env/return` 不再等于 `env/success_once`。
@@ -163,8 +163,7 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
 使用单卡时，`CUDA_VISIBLE_DEVICES` 接受一个容器内的 GPU 编号（默认 `0`）。例如 `CUDA_VISIBLE_DEVICES=3` 会把 worker 放到编号 `3` 的卡上；worker 内只看到这张卡，所以日志仍可能显示 `cuda:0`。
 如果容器本身只暴露了宿主机的一张卡，请用容器内的编号，不要直接照搬宿主机编号。双卡命令见[双卡训练](#双卡训练fsdp)。
 
-每个仿真 worker 在分配给自己的 GPU 上渲染，四路 RGB 相机默认均为 **512×512**。显存不足时，可用
-`ARENA_RLINF_CAMERA_SIZE=384` 或 `256` 减少渲染和图像缓冲开销，不改变检查点的视觉处理器；降低分辨率可能影响策略表现。
+仿真在 rollout 卡上渲染，四路 RGB 相机默认 **256×256**，以减少显存和原始相机缓冲。降低分辨率可能影响策略表现，SFT/PPO 都须在目标分辨率上重测。GR00T 的视觉处理器仍可能把画面缩放到固定尺寸；训练仅缓存规范的 `eagle_*` 输入，不重复传输别名，并在一轮完成后释放旧 actor rollout。
 
 训练配置使用 FP32 actor 主权重、FSDP BF16 前向与 BF16 rollout；关闭 AMP autocast，启用 rollout offload，默认启用梯度检查点。训练时将 `RLINF_ROOT` 指向支持 `mixed_precision.cast_forward_inputs` 的 RLinf 源码；未修改的 pip 版不会把此配置传给嵌套 FSDP，GR00T 的 FP32 中间特征可能与 BF16 权重冲突。
 可用 `ARENA_RLINF_TRAIN_STEPS=256` 缩短训练窗口来排查显存问题，不会改变任务超时或评估窗口。
@@ -184,8 +183,8 @@ ARENA_RLINF_LOW_RAM=1 bash run.sh train "$SFT" --max_iterations 1 2>&1 | tee tra
 ```
 
 - `train` 默认关闭它新启动的本地 Ray 的 Python worker 预启动，避免按逻辑 CPU 数创建空闲进程。若已在运行 `ray start` 启动的实例，这些设置不会在连接时生效；请使用新的专用容器，或在确认没有其他任务后重启自己的 Ray。不要停止共享集群。
-- `ARENA_RLINF_LOW_RAM=1` 将每个环境每轮的采样窗口从 512 缩到 128 步，以减少 RLinf 在系统内存中缓存的轨迹和模型输入；同时对新启动的 Ray 设置 worker 软上限 16，用于回收多余的空闲 worker，不限制活跃 worker 数。显式设置 `ARENA_RLINF_TRAIN_STEPS` 可覆盖 128。默认训练预算、任务超时、评估窗口、相机分辨率和 OOM 保护阈值不变。
-- 如果低内存模式跑通，可尝试 `ARENA_RLINF_LOW_RAM=1 ARENA_RLINF_TRAIN_STEPS=512`，保留原采样预算。若 128 步仍然触发节点 OOM，且空闲 worker 已减少，优先提高容器或节点的 RAM 上限；不要关闭内存监控。缩短窗口不能解决模型加载或优化器本身的固定内存开销。
+- `ARENA_RLINF_LOW_RAM=1` 将环境和全局 batch 减半，同时给新启动的 Ray 设置 worker 软上限 16，用于回收多余的空闲 worker，不限制活跃 worker 数。任务超时、每个窗口的长度和 OOM 保护阈值不变。
+- 如果低内存仍不够，可用 `ARENA_RLINF_TRAIN_ENVS=2 ARENA_RLINF_TRAIN_ROLLOUTS=4 ARENA_RLINF_TRAIN_STEPS=256 ARENA_RLINF_GLOBAL_BATCH_SIZE=64 ARENA_RLINF_CRITIC_WARMUP_STEPS=20`（128 chunk、2 次优化/轮），但不要把这当作 30–50 条轨迹的正式配方。若连这套配置也 OOM，先按实际峰值确认是 actor 固定开销、rollout GPU 渲染开销，还是容器 RAM 不足；不要关闭内存监控。
 
 ## 并行评估与成功率
 
@@ -230,11 +229,11 @@ ARENA_RLINF_VIDEO_DIR=/path/to/eval-videos bash run.sh play "$SFT" --num_envs 4 
 ARENA_RLINF_LOG_DIR=/path/to/training-output bash run.sh train "$SFT"
 ```
 
-训练产物不会写回原始 SFT 目录。热身后，每 10 轮及训练结束时保存。保留本次运行第 10、20、30 轮及最近两份 checkpoint，不清理其他运行目录或续训来源。例如第 50 轮的路径如下：
+训练产物不会写回原始 SFT 目录。热身后，每 10 轮及训练结束时保存。保留本次运行第 20、30 轮及最近两份 checkpoint，不清理其他运行目录或续训来源。例如第 20 轮的路径如下：
 
 ```text
 <LAB_ROOT>/logs/rlinf/<时间戳>-panda_two_arm_lift_tray/
-  panda_two_arm_lift_tray_gr00t_n1d6/checkpoints/global_step_50/
+  panda_two_arm_lift_tray_gr00t_n1d6/checkpoints/global_step_20/
     actor/model_state_dict/full_weights.pt
 ```
 
@@ -242,7 +241,7 @@ ARENA_RLINF_LOG_DIR=/path/to/training-output bash run.sh train "$SFT"
 
 ```bash
 ARENA_RLINF_EVAL_WEIGHTS=/path/to/global_step_N/actor/model_state_dict/full_weights.pt bash run.sh play "$SFT"
-ARENA_RLINF_RESUME_DIR=/path/to/global_step_10 bash run.sh train "$SFT" --max_iterations 50
+ARENA_RLINF_RESUME_DIR=/path/to/global_step_20 bash run.sh train "$SFT" --max_iterations 30
 ```
 
 `play` 在 RLinf 完成 rollout worker 初始化后打印 `PPO POLICY LOADED`，并列出实际使用的 PPO 权重和 SFT 基座路径。未设置 `ARENA_RLINF_EVAL_WEIGHTS` 时则打印 `SFT POLICY LOADED (NO PPO WEIGHTS)`。相对的 PPO 权重路径从调用 `run.sh` 时的目录解析。

@@ -10,7 +10,7 @@ usage() {
     printf '%s\n' \
         'Usage: bash run.sh {check|play|train} /path/to/panda-two-arm-lift-tray-sft-checkpoint [IsaacLab flags]' \
         'Optional: LAB_ROOT, GROOT_ROOT, RLINF_ROOT, PYTHON_BIN, ARENA_RLINF_PROCESSOR_PATH.' \
-        'GPU selection: one numeric index (default: 0), or an ascending adjacent pair such as CUDA_VISIBLE_DEVICES=2,3 for train/check.' \
+        'GPU selection: two distinct indices for train (actor, env/rollout; default 2,3); one for play (default 3).' \
         'Python selection: PYTHON_BIN, then the active virtualenv, then IsaacLab/.venv/bin/python.' \
         'For checkpoints: ARENA_RLINF_EVAL_WEIGHTS (play) or ARENA_RLINF_RESUME_DIR (train).' \
         'For play: --num_envs N sets parallel environments (default: 1); ARENA_RLINF_EVAL_ROLLOUTS defaults to 120 windows.' \
@@ -18,15 +18,15 @@ usage() {
         'For play: ARENA_RLINF_SIM_DEVICE=cpu switches physics to CPU; default cuda:0. Policy inference still uses the GPU.' \
         'For play --video: ARENA_RLINF_VIDEO_DIR sets the output root (use an absolute path).' \
         'Train and play both execute 16-step action chunks, like Arena SFT.' \
-        'Memory: ARENA_RLINF_CAMERA_SIZE (512 px), ARENA_RLINF_TRAIN_ENVS (4), ARENA_RLINF_TRAIN_STEPS (512 env steps per env per iteration; multiple of 16).' \
-        'Training: ARENA_RLINF_CRITIC_WARMUP_STEPS defaults to 64 optimizer updates (fresh runs only).' \
+        'Training defaults: 4 envs, 5 rollout windows, 512 steps/window, 256 px, global batch 160, microbatch 1.' \
+        'Training: at least 40 critic optimizer batches and rollout EV >= 0.7 before unfreezing the actor.' \
         'Training: fixed ARENA_RLINF_NOISE_LEVEL defaults to 0.20; annealing and proximal KL are off by default.' \
-        'Training: pickup bonus is off; ARENA_RLINF_PLACEMENT_BONUS defaults to 0.05.' \
-        'For train on RAM-limited nodes: ARENA_RLINF_LOW_RAM=1 defaults to 128 steps and a smaller local Ray worker pool.' \
+        'For train on RAM-limited nodes: ARENA_RLINF_LOW_RAM=1 defaults to 2 envs, batch 80, and a smaller local Ray worker pool.' \
         'For train: ARENA_RLINF_LOG_DIR sets the root under which logs/rlinf is written (default: LAB_ROOT).' \
-        'For train: --max_iterations N sets the total iteration limit; evaluates and saves every 10 iterations and at the end (saving starts after warmup).' \
-        'For train: ARENA_RLINF_VAL_CHECK_INTERVAL=-1 disables in-training evaluation; keeps steps 10/20/30 plus the latest two saves.' \
-        'For train: ARENA_RLINF_LOGPROB_DIAGNOSTICS=true logs the first PPO batch before each round update (requires patched RLinf).' \
+        'For all modes: preflight and console output are saved to logs/rlinf/console under the mode output root.' \
+        'Set ARENA_RLINF_RUN_LOG_DIR to override the console log directory (relative to the calling directory).' \
+        'For train: --max_iterations N sets the iteration limit. Saves start after warmup; in-training evaluation defaults to off.' \
+        'For train: ARENA_RLINF_LOGPROB_DIAGNOSTICS defaults to true and logs first, last and whole-round distributions.' \
         'Training: ARENA_RLINF_GRAD_CHECKPOINTING (true/false, default: true).' \
         'Task options: ARENA_RLINF_INSTRUCTION (match SFT), ARENA_RLINF_RANDOMIZE (true/false).'
 }
@@ -56,6 +56,14 @@ for arg in "$@"; do
                 ARENA_RLINF_EPISODE_VIDEO=true
                 continue
             fi
+            printf '%s\n' 'Training video is disabled; record during a separate play run.' >&2
+            exit 2
+            ;;
+        --num_envs|--num_envs=*)
+            if [[ "$mode" != play ]]; then
+                printf '%s\n' 'For train/check, set ARENA_RLINF_TRAIN_ENVS so preflight validates the actual batch budget.' >&2
+                exit 2
+            fi
             ;;
         --checkpoint|--checkpoint=*|--num_episodes|--num_episodes=*|--task|--task=*|--model_path|--model_path=*|--config_*|--rl_library*)
             printf 'Unsupported override for this bridge: %s\n' "$arg" >&2
@@ -81,17 +89,21 @@ else
     unset ARENA_RLINF_SIM_DEVICE
 fi
 
-export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES-0}"
-if [[ "$CUDA_VISIBLE_DEVICES" =~ ^(0|[1-9][0-9]*)$ ]]; then
-    export ARENA_RLINF_GPU_PLACEMENT="$CUDA_VISIBLE_DEVICES"
-    export ARENA_RLINF_ACTOR_GPUS=1
-elif [[ "$mode" != play && "$CUDA_VISIBLE_DEVICES" =~ ^(0|[1-9][0-9]*),(0|[1-9][0-9]*)$ ]] &&
-    (( BASH_REMATCH[2] == BASH_REMATCH[1] + 1 )); then
-    # RLinf placement uses node GPU IDs, not the CUDA ordinals inside a masked worker.
-    export ARENA_RLINF_GPU_PLACEMENT="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
-    export ARENA_RLINF_ACTOR_GPUS=2
+if [[ "$mode" == play ]]; then
+    export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES-3}"
 else
-    printf '%s\n' 'CUDA_VISIBLE_DEVICES must be one GPU index or an ascending adjacent pair (e.g. 0,1 or 2,3) for train/check. Play is single-GPU.' >&2
+    export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES-2,3}"
+fi
+if [[ "$mode" != train && "$CUDA_VISIBLE_DEVICES" =~ ^(0|[1-9][0-9]*)$ ]]; then
+    export ARENA_RLINF_ACTOR_DEVICE="$CUDA_VISIBLE_DEVICES"
+    export ARENA_RLINF_ROLLOUT_DEVICE="$CUDA_VISIBLE_DEVICES"
+elif [[ "$mode" != play && "$CUDA_VISIBLE_DEVICES" =~ ^(0|[1-9][0-9]*),(0|[1-9][0-9]*)$ ]] &&
+    [[ ${BASH_REMATCH[1]} != "${BASH_REMATCH[2]}" ]]; then
+    # RLinf placement uses node GPU IDs, not CUDA ordinals inside a masked worker.
+    export ARENA_RLINF_ACTOR_DEVICE="${BASH_REMATCH[1]}"
+    export ARENA_RLINF_ROLLOUT_DEVICE="${BASH_REMATCH[2]}"
+else
+    printf '%s\n' 'Train requires two distinct GPU indices (actor, env/rollout); play requires one. Check accepts either.' >&2
     exit 2
 fi
 
@@ -125,16 +137,17 @@ if [[ -n ${ARENA_RLINF_RESUME_DIR:-} ]]; then
     export ARENA_RLINF_CRITIC_WARMUP_STEPS=0
 fi
 
-if [[ "$mode" == train ]]; then
-    # The single-GPU job does not need Ray to start a Python worker for every logical CPU.
+if [[ "$mode" != play ]]; then
+    export ARENA_RLINF_LOGPROB_DIAGNOSTICS=${ARENA_RLINF_LOGPROB_DIAGNOSTICS:-false}
     # These options only affect Ray daemons started with this environment, not existing clusters.
     export RAY_enable_worker_prestart=${RAY_enable_worker_prestart:-0}
     export RAY_prestart_worker_first_driver=${RAY_prestart_worker_first_driver:-0}
     if [[ ${ARENA_RLINF_LOW_RAM:-0} == 1 ]]; then
-        export ARENA_RLINF_TRAIN_STEPS=${ARENA_RLINF_TRAIN_STEPS:-128}
+        export ARENA_RLINF_TRAIN_ENVS=${ARENA_RLINF_TRAIN_ENVS:-2}
+        export ARENA_RLINF_GLOBAL_BATCH_SIZE=${ARENA_RLINF_GLOBAL_BATCH_SIZE:-80}
         export RAY_num_workers_soft_limit=${RAY_num_workers_soft_limit:-16}
-        printf '[Panda RLinf] Low RAM: %s steps/env/iteration; Ray worker soft limit %s (new local Ray only).\n' \
-            "$ARENA_RLINF_TRAIN_STEPS" "$RAY_num_workers_soft_limit"
+        printf '[Panda RLinf] Low RAM: %s training envs, batch %s; Ray worker soft limit %s (new local Ray only).\n' \
+            "$ARENA_RLINF_TRAIN_ENVS" "$ARENA_RLINF_GLOBAL_BATCH_SIZE" "$RAY_num_workers_soft_limit"
     fi
 fi
 
@@ -143,35 +156,47 @@ if [[ "$mode" == play && -n ${ARENA_RLINF_EVAL_WEIGHTS:-} && "$ARENA_RLINF_EVAL_
     export ARENA_RLINF_EVAL_WEIGHTS="$PWD/$ARENA_RLINF_EVAL_WEIGHTS"
 fi
 
-"$python" "$here/preflight.py"
-if [[ "$mode" == check ]]; then
-    exit 0
+log_root=$lab
+if [[ "$mode" == train ]]; then
+    log_root=${ARENA_RLINF_LOG_DIR:-$lab}
 fi
+log_dir=${ARENA_RLINF_RUN_LOG_DIR:-$log_root/logs/rlinf/console}
+mkdir -p -- "$log_dir"
+log_dir=$(CDPATH= cd -- "$log_dir" && pwd)
+log_file=$(mktemp "$log_dir/$mode-$(date +%Y%m%d-%H%M%S)-XXXXXXXX")
 
-if [[ "$mode" == train && -n ${ARENA_RLINF_LOG_DIR:-} ]]; then
-    # IsaacLab builds logs/rlinf relative to the training process's working directory.
-    # Resolve a relative resume path before changing directories, as in preflight.
-    if [[ -n ${ARENA_RLINF_RESUME_DIR:-} ]]; then
-        export ARENA_RLINF_RESUME_DIR
-        ARENA_RLINF_RESUME_DIR=$(CDPATH= cd -- "$ARENA_RLINF_RESUME_DIR" && pwd)
+# Keep console output live and preserve failures from either side of the pipeline.
+(
+    printf '[Panda RLinf] Console log: %s\n' "$log_file"
+    "$python" -u "$here/preflight.py"
+    if [[ "$mode" == check ]]; then
+        exit 0
     fi
-    if [[ "$python" == */* && "$python" != /* ]]; then
-        python="$PWD/$python"
+
+    if [[ "$mode" == train && -n ${ARENA_RLINF_LOG_DIR:-} ]]; then
+        # IsaacLab builds logs/rlinf relative to the training process's working directory.
+        # Resolve a relative resume path before changing directories, as in preflight.
+        if [[ -n ${ARENA_RLINF_RESUME_DIR:-} ]]; then
+            export ARENA_RLINF_RESUME_DIR
+            ARENA_RLINF_RESUME_DIR=$(CDPATH= cd -- "$ARENA_RLINF_RESUME_DIR" && pwd)
+        fi
+        if [[ "$python" == */* && "$python" != /* ]]; then
+            python="$PWD/$python"
+        fi
+        mkdir -p -- "$ARENA_RLINF_LOG_DIR"
+        CDPATH= cd -- "$ARENA_RLINF_LOG_DIR"
+        export PYTHONSAFEPATH=1  # Do not implicitly import Python modules from the output directory.
+        printf '[Panda RLinf] Training output root: %s/logs/rlinf\n' "${PWD%/}"
+    else
+        cd -- "$lab"
     fi
-    mkdir -p -- "$ARENA_RLINF_LOG_DIR"
-    CDPATH= cd -- "$ARENA_RLINF_LOG_DIR"
-    export PYTHONSAFEPATH=1  # Do not implicitly import Python modules from the output directory.
-    printf '[Panda RLinf] Training output root: %s/logs/rlinf\n' "${PWD%/}"
-else
-    cd -- "$lab"
-fi
-config_name=isaaclab_ppo_gr00t_n1d6_panda_two_arm_lift_tray
-if [[ "$mode" == play ]]; then
-    # The banner hook imports RLinf before the CLI configures its environment.
-    export RLINF_CONFIG_FILE="$here/$config_name.yaml"
-fi
-# Use the console entry point with the same Python as preflight; not all versions have isaaclab.__main__.
-exec "$python" -c '
+    config_name=isaaclab_ppo_gr00t_n1d6_panda_two_arm_lift_tray
+    if [[ "$mode" == play ]]; then
+        # The banner hook imports RLinf before the CLI configures its environment.
+        export RLINF_CONFIG_FILE="$here/$config_name.yaml"
+    fi
+    # Use the console entry point with the same Python as preflight; not all versions have isaaclab.__main__.
+    exec "$python" -u -c '
 import sys
 
 from isaaclab.cli import cli
@@ -200,4 +225,5 @@ elif sys.argv[1] == "play":
 
 cli()
 ' "$mode" --rl_library rlinf \
-    --config_path "$here" --config_name "$config_name" "$@"
+        --config_path "$here" --config_name "$config_name" "$@"
+) 2>&1 | tee -- "$log_file"
