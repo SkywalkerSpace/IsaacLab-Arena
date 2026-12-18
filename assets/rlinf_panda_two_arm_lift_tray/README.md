@@ -154,7 +154,7 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
 每个仿真 worker 在分配给自己的 GPU 上渲染，四路 RGB 相机默认均为 **512×512**。显存不足时，可用
 `ARENA_RLINF_CAMERA_SIZE=384` 或 `256` 减少渲染和图像缓冲开销，不改变检查点的视觉处理器；降低分辨率可能影响策略表现。
 
-训练配置使用 FP32 actor 主权重、FSDP BF16 前向与 BF16 rollout；关闭 AMP autocast，启用 rollout offload，默认启用梯度检查点。
+训练配置使用 FP32 actor 主权重、FSDP BF16 前向与 BF16 rollout；关闭 AMP autocast，启用 rollout offload，默认启用梯度检查点。训练时将 `RLINF_ROOT` 指向支持 `mixed_precision.cast_forward_inputs` 的 RLinf 源码；未修改的 pip 版不会把此配置传给嵌套 FSDP，GR00T 的 FP32 中间特征可能与 BF16 权重冲突。
 可用 `ARENA_RLINF_TRAIN_STEPS=256` 缩短训练窗口来排查显存问题，不会改变任务超时或评估窗口。
 需要排查梯度检查点时，可用 `ARENA_RLINF_GRAD_CHECKPOINTING=false` 单独关闭。
 训练和评估分开测显存：`play` 没有训练 actor；`train` 还需要为反向传播、优化器状态和权重同步留余量。

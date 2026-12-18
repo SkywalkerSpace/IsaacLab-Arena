@@ -185,6 +185,8 @@ actor:
       param_dtype: bf16
       reduce_dtype: fp32
       buffer_dtype: bf16
+      # Cast at nested FSDP boundaries, including the GR00T timestep MLP.
+      cast_forward_inputs: true
     amp_autocast:
       enabled: false
 
