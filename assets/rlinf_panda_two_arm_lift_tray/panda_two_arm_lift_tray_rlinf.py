@@ -275,23 +275,29 @@ def _env_class():
     from rlinf.envs.isaaclab.venv import SubProcIsaacLabEnv
 
     class CheckedSubProcIsaacLabEnv(SubProcIsaacLabEnv):
-        def _send_command(self, command):
-            _check_sim_process(self.isaac_lab_process, command)
+        def __init__(self, env_fn):
+            super().__init__(env_fn)
+            self._step_requests = 0
+
+        def _send_command(self, command, operation):
+            _check_sim_process(self.isaac_lab_process, operation)
             try:
                 self.parent_remote.send(command)
             except (BrokenPipeError, EOFError):
-                _check_sim_process(self.isaac_lab_process, command)
+                _check_sim_process(self.isaac_lab_process, operation)
                 raise
 
         def reset(self, seed=None, env_ids=None):
-            self._send_command("reset")
+            self._send_command("reset", "reset")
             self.reset_idx.put((env_ids, seed))
             return _receive_sim_observation(self.isaac_lab_process, self.obs_queue, "reset")
 
         def step(self, action):
-            self._send_command("step")
+            self._step_requests += 1
+            operation = f"step request #{self._step_requests}"
+            self._send_command("step", operation)
             self.action_queue.put(action)
-            return _receive_sim_observation(self.isaac_lab_process, self.obs_queue, "step")
+            return _receive_sim_observation(self.isaac_lab_process, self.obs_queue, operation)
 
     class PandaTwoArmLiftTrayEnv(IsaaclabBaseEnv):
         def __init__(self, cfg, num_envs, seed_offset, total_num_processes, worker_info):

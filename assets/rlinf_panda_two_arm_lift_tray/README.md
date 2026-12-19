@@ -186,6 +186,8 @@ CUDA_VISIBLE_DEVICES=2,3 ARENA_RLINF_CAMERA_SIZE=256 \
 
 保留原运行的环境数、batch 和其他覆盖值不变。若只有 512 失败，优先排查相机/渲染负载；这不是 OOM 的确证。若第 5 轮仍在默认 critic 热身、且没有已保存的 PPO checkpoint，应从原始 SFT 重跑，而不是把日志目录作为恢复点。
 
+如果显存有余量，且每次在约第 5 轮以相同的 SyntheticData / OmniGraph 栈崩溃，可以把每窗口步数和全局 batch 同时减半，例如默认配方用 `ARENA_RLINF_TRAIN_STEPS=256 ARENA_RLINF_GLOBAL_BATCH_SIZE=80` 跑 12 轮。其余设置不变，每轮仍计划优化 4 个 batch。比较上报的 `step request #N`：它是单个仿真子进程的累计控制步请求数（不是物理帧或 PPO 轮次）。若故障仍在相近的 `N`，但移到更后面的 PPO 轮次，优先查仿真累计步数或 episode 触发条件；若仍在第 5 轮附近、`N` 却明显变小，优先查轮次相关的配置或状态变化。这个对照不能单独证明根因。
+
 ## Ray 节点内存不足（系统 RAM）
 
 `ray.exceptions.OutOfMemoryError` 如果写着 `Memory on the node ... used / ... limit`，指的是节点或容器的**系统内存**，不是 CUDA 显存。worker 被 Ray 杀掉后，其他进程可能继续报 Gloo `Connection closed by peer` 或 `ray.kill`；先看最早的 OOM 和 `raylet.out`。
