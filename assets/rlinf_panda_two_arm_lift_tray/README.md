@@ -163,13 +163,28 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
 使用单卡时，`CUDA_VISIBLE_DEVICES` 接受一个容器内的 GPU 编号（默认 `0`）。例如 `CUDA_VISIBLE_DEVICES=3` 会把 worker 放到编号 `3` 的卡上；worker 内只看到这张卡，所以日志仍可能显示 `cuda:0`。
 如果容器本身只暴露了宿主机的一张卡，请用容器内的编号，不要直接照搬宿主机编号。双卡命令见[双卡训练](#双卡训练fsdp)。
 
-仿真在 rollout 卡上渲染，四路 RGB 相机默认 **256×256**，以减少显存和原始相机缓冲。降低分辨率可能影响策略表现，SFT/PPO 都须在目标分辨率上重测。GR00T 的视觉处理器仍可能把画面缩放到固定尺寸；训练仅缓存规范的 `eagle_*` 输入，不重复传输别名，并在一轮完成后释放旧 actor rollout。
+仿真在 rollout 卡上渲染，四路 RGB 相机默认 **512×512**。可通过 `ARENA_RLINF_CAMERA_SIZE=256` 减少渲染显存和原始相机缓冲。降低分辨率可能影响策略表现，SFT/PPO 都须在目标分辨率上重测。GR00T 的视觉处理器仍可能把画面缩放到固定尺寸；训练仅缓存规范的 `eagle_*` 输入，不重复传输别名，并在一轮完成后释放旧 actor rollout。
 
 训练配置使用 FP32 actor 主权重、FSDP BF16 前向与 BF16 rollout；关闭 AMP autocast，启用 rollout offload，默认启用梯度检查点。训练时将 `RLINF_ROOT` 指向支持 `mixed_precision.cast_forward_inputs` 的 RLinf 源码；未修改的 pip 版不会把此配置传给嵌套 FSDP，GR00T 的 FP32 中间特征可能与 BF16 权重冲突。
 可用 `ARENA_RLINF_TRAIN_STEPS=256` 缩短训练窗口来排查显存问题，不会改变任务超时或评估窗口。
 需要排查梯度检查点时，可用 `ARENA_RLINF_GRAD_CHECKPOINTING=false` 单独关闭。
 训练和评估分开测显存：`play` 没有训练 actor；`train` 还需要为反向传播、优化器状态和权重同步留余量。
 显存不明时，可以先显式设 `ARENA_RLINF_TRAIN_ENVS=1`，再试 2、4。若需从 512 降到 384/256，先在目标分辨率重测 SFT，且 SFT/PPO 使用相同设置。
+
+## Isaac Sim 崩溃后出现 Gloo 超时
+
+如果 `EnvGroup` 先报 Isaac Sim `exit code 139`，数小时后才出现 Gloo `Timed out waiting 10800000ms` 或 `Unsupported object type`，先查仿真进程。托盘环境等待 reset/step 观测时会检测子进程是否已退出，并报告退出码；缩短 Gloo 超时不会修复 Isaac Sim 崩溃。
+
+保留启动时打印的 `[Panda RLinf] Console log:` 文件。检查**第一次** `carb.crashreporter` 前的日志和完整原生栈，以及 Kit 日志；同时记录两张 GPU 的显存峰值（`nvidia-smi -l 1`）。如有权限，看同一时间的内核日志是否有 NVIDIA Xid 或 OOM。`139` 表示段错误，不足以判断是 RTX、PhysX、驱动还是内存问题。
+
+用原来的命令重跑，把迭代上限设为 6 或以上以覆盖故障点。如果能复现，做一组只降低相机分辨率的对照：
+
+```bash
+CUDA_VISIBLE_DEVICES=2,3 ARENA_RLINF_CAMERA_SIZE=256 \
+  bash run.sh train "$SFT" --max_iterations 6
+```
+
+保留原运行的环境数、batch 和其他覆盖值不变。若只有 512 失败，优先排查相机/渲染负载；这不是 OOM 的确证。若第 5 轮仍在默认 critic 热身、且没有已保存的 PPO checkpoint，应从原始 SFT 重跑，而不是把日志目录作为恢复点。
 
 ## Ray 节点内存不足（系统 RAM）
 

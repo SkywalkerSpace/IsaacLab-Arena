@@ -5,13 +5,14 @@
 
 import sys
 import unittest
+from queue import Empty
 from types import ModuleType
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, PropertyMock, call, patch
 
 import torch
 from torch import nn
 
-from panda_two_arm_lift_tray_rlinf import _build_gr00t_n1d6
+from panda_two_arm_lift_tray_rlinf import _build_gr00t_n1d6, _receive_sim_observation
 
 
 class _Policy(nn.Module):
@@ -50,3 +51,24 @@ class Gr00tTrainingTest(unittest.TestCase):
             model = _build_gr00t_n1d6(cfg, torch.bfloat16)
         stock.get_model.assert_called_once_with(cfg, torch.bfloat16)
         return model
+
+
+class SimObservationTest(unittest.TestCase):
+    def test_slow_simulator_can_still_return_observation(self):
+        process = Mock(exitcode=None)
+        obs_queue = Mock()
+        observation = object()
+        obs_queue.get.side_effect = [Empty, observation]
+
+        self.assertIs(_receive_sim_observation(process, obs_queue, "reset"), observation)
+        self.assertEqual(obs_queue.get.call_args_list, [call(timeout=1.0), call(timeout=1.0)])
+
+    def test_simulator_exit_while_waiting_reports_exit_code(self):
+        process = Mock(pid=123)
+        type(process).exitcode = PropertyMock(side_effect=[None, 139])
+        obs_queue = Mock()
+        obs_queue.get.side_effect = Empty
+
+        with self.assertRaisesRegex(RuntimeError, r"pid=123.*code 139 during step"):
+            _receive_sim_observation(process, obs_queue, "step")
+        obs_queue.get.assert_called_once_with(timeout=1.0)

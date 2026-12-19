@@ -81,6 +81,7 @@ env:
     # The task's native time_out termination determines actual episode length.
     max_episode_steps: 512
     max_steps_per_rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_TRAIN_STEPS,512}}
+    # Shared with eval. Try 256 to isolate camera/rendering load without changing the rollout budget.
     camera_size: ${oc.decode:${oc.env:ARENA_RLINF_CAMERA_SIZE,512}}
     action_steps: ${actor.model.num_action_chunks}
     randomize_object_poses: ${oc.decode:${oc.env:ARENA_RLINF_RANDOMIZE,true}}

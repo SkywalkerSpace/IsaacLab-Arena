@@ -8,6 +8,7 @@
 import logging
 from functools import partial
 from pathlib import Path
+from queue import Empty
 
 import numpy as np
 import torch
@@ -249,8 +250,48 @@ def _make_sim(
         raise
 
 
+def _check_sim_process(process, command):
+    exit_code = process.exitcode
+    if exit_code is not None:
+        raise RuntimeError(
+            f"Isaac Sim subprocess (pid={process.pid}) exited with code {exit_code} during {command}. "
+            "Check the first Isaac Sim Fatal/crash stack and Kit log above."
+        )
+
+
+def _receive_sim_observation(process, obs_queue, command):
+    # A multiprocessing Queue does not deliver EOF when its producer dies while the reader also owns a writer.
+    while True:
+        _check_sim_process(process, command)
+        try:
+            return obs_queue.get(timeout=1.0)
+        except Empty:
+            # Allow slow startup/steps as long as the subprocess is still alive.
+            continue
+
+
 def _env_class():
     from rlinf.envs.isaaclab.isaaclab_env import IsaaclabBaseEnv
+    from rlinf.envs.isaaclab.venv import SubProcIsaacLabEnv
+
+    class CheckedSubProcIsaacLabEnv(SubProcIsaacLabEnv):
+        def _send_command(self, command):
+            _check_sim_process(self.isaac_lab_process, command)
+            try:
+                self.parent_remote.send(command)
+            except (BrokenPipeError, EOFError):
+                _check_sim_process(self.isaac_lab_process, command)
+                raise
+
+        def reset(self, seed=None, env_ids=None):
+            self._send_command("reset")
+            self.reset_idx.put((env_ids, seed))
+            return _receive_sim_observation(self.isaac_lab_process, self.obs_queue, "reset")
+
+        def step(self, action):
+            self._send_command("step")
+            self.action_queue.put(action)
+            return _receive_sim_observation(self.isaac_lab_process, self.obs_queue, "step")
 
     class PandaTwoArmLiftTrayEnv(IsaaclabBaseEnv):
         def __init__(self, cfg, num_envs, seed_offset, total_num_processes, worker_info):
@@ -285,6 +326,10 @@ def _env_class():
                     self._episode_video.close()
             finally:
                 super().close()
+
+        def _init_isaaclab_env(self):
+            self.env = CheckedSubProcIsaacLabEnv(self._make_env_function())
+            self.env.reset(seed=self.seed)
 
         def _make_env_function(self):
             return partial(
