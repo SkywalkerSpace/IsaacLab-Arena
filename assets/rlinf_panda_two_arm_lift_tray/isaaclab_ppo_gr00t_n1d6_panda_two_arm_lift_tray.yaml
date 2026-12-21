@@ -146,6 +146,7 @@ actor:
     rl_head_config:
       add_value_head: true
       compact_ppo_forward_inputs: true
+      ppo_transition_diagnostics: ${oc.decode:${oc.env:ARENA_RLINF_TRANSITION_DIAGNOSTICS,false}}
       noise_method: flow_sde
       joint_logprob: false
       ignore_last: false

@@ -334,3 +334,7 @@ site_packages="$repo/.venv/lib/python3.12/site-packages"
 ### 先检查；通过后才应用。-d 指向 site-packages，不是其下的 rlinf 子目录。
 patch --dry-run -p1 -d "$site_packages" -i "$patch_file" &&
 patch -p1 -d "$site_packages" -i "$patch_file"
+
+rlinf logprob
+
+https://github.com/RLinf/RLinf/issues/1831
