@@ -203,6 +203,12 @@ TensorBoard 的 `rollout/batch_vs_single/` 下先看 `attention_mask_mismatch_co
 `peak_batch` / `peak_single` 是同一坐标的原值。`projector/*_token_delta` 检查视觉 token 总数，`*_mismatched_samples` 检查每个样本的占位符数。
 `vision/backend_*` 和 `text/backend_*` 记录模型当前配置的 attention backend。
 此探针仅支持当前 Eagle3 SigLIP2/Qwen 布局（看 `eagle/supported`），会把样本 0 的各层激活暂存到 CPU，有额外搬运开销，默认关闭。
+
+设置 `ARENA_RLINF_EAGLE_NEIGHBOR_PROBE=true` 可在同一个原始 batch 上同时记录 B=4 vs B=1 和固定 B=4 的邻居对照。
+每轮每个 worker 只检查首个恰好有 4 个样本的训练 batch；没有 B=4 就不记录这次对照。固定 B=4 的重放只改样本 1–3
+的已处理像素（取负，零换成 1），保留样本 0、所有文本、mask、图像尺寸和媒体布局，不重跑 processor、DiT 或采样器。
+在 `rollout/batch_vs_single/neighbor/eagle/` 下先确认 `vision/patch_input/abs_max=0`，再查 `vision/layer_00/abs_max`
+及后续层；`peak_neighbor` 是重放的峰值坐标原值。该对照只改变图像内容，结果为零不代表所有图像或文本扰动下均无跨样本影响。
 训练和评估分开测显存：`play` 没有训练 actor；`train` 还需要为反向传播、优化器状态和权重同步留余量。
 显存不明时，可以先显式设 `ARENA_RLINF_TRAIN_ENVS=1`，再试 2、4。若需从 512 降到 384/256，先在目标分辨率重测 SFT，且 SFT/PPO 使用相同设置。
 

@@ -203,6 +203,7 @@ rollout:
   # Compare sample 0 of one processed training batch against a singleton replay.
   batch_vs_single_probe: ${oc.decode:${oc.env:ARENA_RLINF_BATCH_VS_SINGLE_PROBE,false}}
   eagle_layer_probe: ${oc.decode:${oc.env:ARENA_RLINF_EAGLE_LAYER_PROBE,false}}
+  eagle_neighbor_probe: ${oc.decode:${oc.env:ARENA_RLINF_EAGLE_NEIGHBOR_PROBE,false}}
   enable_offload: true
   pipeline_stage_num: 1
   model:
