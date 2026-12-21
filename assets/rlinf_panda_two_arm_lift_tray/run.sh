@@ -19,7 +19,8 @@ usage() {
         'For play: ARENA_RLINF_SIM_DEVICE=cpu switches physics to CPU; default cuda:0. Policy inference still uses the GPU.' \
         'For play --video: ARENA_RLINF_VIDEO_DIR sets the output root (use an absolute path).' \
         'Train and play both execute 16-step action chunks, like Arena SFT.' \
-        'Training defaults: 4 envs, 5 rollout windows, 512 steps/window, 256 px, global batch 160, microbatch 1.' \
+        'Training defaults: 4 envs, 5 rollout windows, 512 steps/window, 256 px, global batch 160.' \
+        'For train/check: actor microbatch always follows ARENA_RLINF_TRAIN_ENVS (one rollout worker and stage).' \
         'Training: at least 40 critic optimizer batches and rollout EV >= 0.7 before unfreezing the actor.' \
         'Training: fixed ARENA_RLINF_NOISE_LEVEL defaults to 0.20; annealing and proximal KL are off by default.' \
         'For train on RAM-limited nodes: ARENA_RLINF_LOW_RAM=1 defaults to 2 envs, batch 80, and a smaller local Ray worker pool.' \
@@ -153,6 +154,13 @@ if [[ "$mode" != play ]]; then
         printf '[Panda RLinf] Low RAM: %s training envs, batch %s; Ray worker soft limit %s (new local Ray only).\n' \
             "$ARENA_RLINF_TRAIN_ENVS" "$ARENA_RLINF_GLOBAL_BATCH_SIZE" "$RAY_num_workers_soft_limit"
     fi
+    export ARENA_RLINF_TRAIN_ENVS=${ARENA_RLINF_TRAIN_ENVS:-4}
+    # The Panda recipe uses one rollout worker and one pipeline stage.
+    if [[ -n ${ARENA_RLINF_MICRO_BATCH_SIZE:-} && "$ARENA_RLINF_MICRO_BATCH_SIZE" != "$ARENA_RLINF_TRAIN_ENVS" ]]; then
+        printf '[Panda RLinf] Overriding ARENA_RLINF_MICRO_BATCH_SIZE=%s to match rollout batch %s.\n' \
+            "$ARENA_RLINF_MICRO_BATCH_SIZE" "$ARENA_RLINF_TRAIN_ENVS" >&2
+    fi
+    export ARENA_RLINF_MICRO_BATCH_SIZE="$ARENA_RLINF_TRAIN_ENVS"
 fi
 
 if [[ "$mode" == play && -n ${ARENA_RLINF_EVAL_WEIGHTS:-} && "$ARENA_RLINF_EVAL_WEIGHTS" != /* ]]; then
