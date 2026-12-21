@@ -10,7 +10,8 @@ usage() {
     printf '%s\n' \
         'Usage: bash run.sh {check|play|train} /path/to/panda-two-arm-lift-tray-sft-checkpoint [IsaacLab flags]' \
         'Optional: LAB_ROOT, GROOT_ROOT, RLINF_ROOT, PYTHON_BIN, ARENA_RLINF_PROCESSOR_PATH.' \
-        'GPU selection: two distinct indices for train (actor, env/rollout; default 2,3); one for play (default 3).' \
+        'GPU selection: set CUDA_VISIBLE_DEVICES to one index (shared) or two distinct indices (actor, env/rollout) for train/check; default 2,3.' \
+        'Play requires one GPU index (default 3). Single-GPU training defaults to ARENA_RLINF_ACTOR_OFFLOAD=true.' \
         'Python selection: PYTHON_BIN, then the active virtualenv, then IsaacLab/.venv/bin/python.' \
         'For checkpoints: ARENA_RLINF_EVAL_WEIGHTS (play) or ARENA_RLINF_RESUME_DIR (train).' \
         'For play: --num_envs N sets parallel environments (default: 1); ARENA_RLINF_EVAL_ROLLOUTS defaults to 120 windows.' \
@@ -94,16 +95,19 @@ if [[ "$mode" == play ]]; then
 else
     export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES-2,3}"
 fi
-if [[ "$mode" != train && "$CUDA_VISIBLE_DEVICES" =~ ^(0|[1-9][0-9]*)$ ]]; then
+# RLinf placement uses node GPU IDs, not CUDA ordinals inside a masked worker.
+if [[ "$CUDA_VISIBLE_DEVICES" =~ ^(0|[1-9][0-9]*)$ ]]; then
     export ARENA_RLINF_ACTOR_DEVICE="$CUDA_VISIBLE_DEVICES"
     export ARENA_RLINF_ROLLOUT_DEVICE="$CUDA_VISIBLE_DEVICES"
+    if [[ "$mode" != play ]]; then
+        export ARENA_RLINF_ACTOR_OFFLOAD=${ARENA_RLINF_ACTOR_OFFLOAD:-true}
+    fi
 elif [[ "$mode" != play && "$CUDA_VISIBLE_DEVICES" =~ ^(0|[1-9][0-9]*),(0|[1-9][0-9]*)$ ]] &&
     [[ ${BASH_REMATCH[1]} != "${BASH_REMATCH[2]}" ]]; then
-    # RLinf placement uses node GPU IDs, not CUDA ordinals inside a masked worker.
     export ARENA_RLINF_ACTOR_DEVICE="${BASH_REMATCH[1]}"
     export ARENA_RLINF_ROLLOUT_DEVICE="${BASH_REMATCH[2]}"
 else
-    printf '%s\n' 'Train requires two distinct GPU indices (actor, env/rollout); play requires one. Check accepts either.' >&2
+    printf '%s\n' 'Set CUDA_VISIBLE_DEVICES to one GPU index for play, or one index or two distinct indices for train/check.' >&2
     exit 2
 fi
 

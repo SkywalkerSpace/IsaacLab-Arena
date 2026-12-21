@@ -144,7 +144,7 @@ def main() -> None:
     gpu_count = torch.cuda.device_count()
     required_gpus = len({actor_gpu, rollout_gpu})
     if gpu_count < required_gpus:
-        raise ValueError(f"Split placement requires {required_gpus} visible CUDA GPUs; found {gpu_count}")
+        raise ValueError(f"Configured placement requires {required_gpus} visible CUDA GPUs; found {gpu_count}")
     if envs <= 0 or envs % cfg.rollout.pipeline_stage_num:
         raise ValueError("Train env count must be positive and divisible by the rollout pipeline stage count")
     batch, micro_batch = cfg.actor.global_batch_size, cfg.actor.micro_batch_size
@@ -158,7 +158,8 @@ def main() -> None:
         raise ValueError(f"{chunks} chunks per round ({envs} envs × {windows} windows) must divide into batches of {batch}")
     updates = chunks // batch * cfg.algorithm.update_epoch
     print(
-        f"PPO budget: actor GPU {actor_gpu}, env/rollout GPU {rollout_gpu}; "
+        f"PPO budget: actor GPU {actor_gpu}, env/rollout GPU {rollout_gpu}, "
+        f"actor offload={cfg.actor.enable_offload}; "
         f"{envs} envs × {windows} windows × {steps} steps = {chunks} chunks/round, "
         f"batch={batch}, microbatch={micro_batch}, {updates} optimizer batches/round; "
         f"critic warmup={cfg.actor.optim.critic_warmup_steps} optimizer steps, "

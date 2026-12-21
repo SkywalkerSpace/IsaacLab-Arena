@@ -114,11 +114,11 @@ env:
 actor:
   group_name: ActorGroup
   training_backend: fsdp
-  num_gpus: 1 # Dedicated actor GPU; the other GPU owns env and rollout.
+  num_gpus: 1 # One FSDP rank, whether the GPU is shared or dedicated.
   micro_batch_size: ${oc.decode:${oc.env:ARENA_RLINF_MICRO_BATCH_SIZE,1}}
   global_batch_size: ${oc.decode:${oc.env:ARENA_RLINF_GLOBAL_BATCH_SIZE,160}}
   seed: 1234
-  enable_offload: false
+  enable_offload: ${oc.decode:${oc.env:ARENA_RLINF_ACTOR_OFFLOAD,false}}
   model: &panda_model
     model_type: gr00t_n1d6
     model_path: ${oc.env:ARENA_RLINF_MODEL_PATH}

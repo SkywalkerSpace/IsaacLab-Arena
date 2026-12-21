@@ -35,7 +35,7 @@ unset ARENA_RLINF_EVAL_WEIGHTS ARENA_RLINF_RESUME_DIR
 
 CUDA_VISIBLE_DEVICES=2,3 bash run.sh check "$SFT"
 CUDA_VISIBLE_DEVICES=3 bash run.sh play "$SFT" --num_envs 1 --video  # SFT 基线
-# 先按下节做双卡内存冒烟，再启动正式训练。
+# 先按下节做单卡或双卡内存冒烟，再启动正式训练。
 
 # 独立评估时，STEP 指向实际已保存的 PPO checkpoint 目录。
 STEP=/path/to/checkpoints/global_step_N
@@ -57,6 +57,20 @@ awk '
   }
 ' /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max
 ```
+
+## 单卡训练
+
+将 `CUDA_VISIBLE_DEVICES` 设为一个 GPU 编号（只有一张卡时用 `0`）。Actor、Isaac Sim 和 rollout 共用这张卡。单卡默认启用 actor CPU offload，以降低采样期间的显存占用，但会增加主机 RAM 和数据传输开销；显存充足时可设 `ARENA_RLINF_ACTOR_OFFLOAD=false`。
+
+```bash
+export CUDA_VISIBLE_DEVICES=0
+export ARENA_RLINF_TRAIN_ENVS=1 ARENA_RLINF_GLOBAL_BATCH_SIZE=40
+export ARENA_RLINF_TRAIN_ROLLOUTS=5 ARENA_RLINF_TRAIN_STEPS=512 ARENA_RLINF_CAMERA_SIZE=256
+bash run.sh check "$SFT"
+ARENA_RLINF_CRITIC_WARMUP_STEPS=0 bash run.sh train "$SFT" --max_iterations 2
+```
+
+这个小预算示例用于检查采样和 actor 更新的显存峰值。正式训练时不设置 `ARENA_RLINF_CRITIC_WARMUP_STEPS=0`，并用独立的 `play` 评估。
 
 ## 双卡训练
 
