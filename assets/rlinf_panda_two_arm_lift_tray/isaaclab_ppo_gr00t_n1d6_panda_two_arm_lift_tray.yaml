@@ -115,7 +115,7 @@ actor:
   group_name: ActorGroup
   training_backend: fsdp
   num_gpus: 1 # One FSDP rank, whether the GPU is shared or dedicated.
-  micro_batch_size: ${oc.decode:${oc.env:ARENA_RLINF_MICRO_BATCH_SIZE,1}}
+  micro_batch_size: ${oc.decode:${oc.env:ARENA_RLINF_MICRO_BATCH_SIZE,4}}
   global_batch_size: ${oc.decode:${oc.env:ARENA_RLINF_GLOBAL_BATCH_SIZE,160}}
   seed: 1234
   enable_offload: ${oc.decode:${oc.env:ARENA_RLINF_ACTOR_OFFLOAD,false}}
