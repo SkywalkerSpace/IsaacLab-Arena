@@ -182,6 +182,18 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
 训练配置使用 FP32 actor 主权重、FSDP BF16 前向与 BF16 rollout；关闭 AMP autocast，启用 rollout offload，默认启用梯度检查点。训练时将 `RLINF_ROOT` 指向支持 `mixed_precision.cast_forward_inputs` 的 RLinf 源码；未修改的 pip 版不会把此配置传给嵌套 FSDP，GR00T 的 FP32 中间特征可能与 BF16 权重冲突。
 可用 `ARENA_RLINF_TRAIN_STEPS=256` 缩短训练窗口来排查显存问题，不会改变任务超时或评估窗口。
 需要排查梯度检查点时，可用 `ARENA_RLINF_GRAD_CHECKPOINTING=false` 单独关闭。
+
+### 对照 rollout 整批与单样本前向
+
+在使用本地修改版 `RLINF_ROOT` 的同步训练中，设置 `ARENA_RLINF_BATCH_VS_SINGLE_PROBE=true` 开启（默认关闭）。
+每轮每个 rollout worker 只取首个多样本 batch 的第 0 个样本，保持同一份已处理输入、文本 padding、图片顺序和权重，
+额外跑一次单样本 backbone、state encoder 和单步 DiT；复用整批采样时的 `x_t` 和去噪索引，不重新跑 processor 或采样轨迹。
+至少需要一个 batch 的实际大小大于 1。它可以和 `ARENA_RLINF_TRANSITION_DIAGNOSTICS=true` 一起开，也可以独立开。
+
+TensorBoard 的 `rollout/batch_vs_single/` 下先看 `attention_mask_mismatch_count` 与 `image_mask_mismatch_count`，
+再看 `raw_backbone_abs_max`、`backbone_abs_max`（`vlln` 后）、`state_abs_max` 和 `v_t_abs_max`。
+文本 mask 一致时，backbone 比较覆盖该样本的所有有效 token 和通道；mask 不一致时不报告 backbone 差值。
+多 rollout worker 时指标放在各自的 `rank_<N>/` 子目录。零差异仅代表这次选中的样本和去噪步，不能排除其他样本上的 batch 效应。
 训练和评估分开测显存：`play` 没有训练 actor；`train` 还需要为反向传播、优化器状态和权重同步留余量。
 显存不明时，可以先显式设 `ARENA_RLINF_TRAIN_ENVS=1`，再试 2、4。若需从 512 降到 384/256，先在目标分辨率重测 SFT，且 SFT/PPO 使用相同设置。
 

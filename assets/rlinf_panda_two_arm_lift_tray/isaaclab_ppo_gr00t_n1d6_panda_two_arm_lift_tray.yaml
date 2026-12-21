@@ -200,6 +200,8 @@ actor:
 rollout:
   group_name: RolloutGroup
   rollout_backend: huggingface
+  # Compare sample 0 of one processed training batch against a singleton replay.
+  batch_vs_single_probe: ${oc.decode:${oc.env:ARENA_RLINF_BATCH_VS_SINGLE_PROBE,false}}
   enable_offload: true
   pipeline_stage_num: 1
   model:
