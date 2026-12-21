@@ -194,6 +194,15 @@ TensorBoard 的 `rollout/batch_vs_single/` 下先看 `attention_mask_mismatch_co
 再看 `raw_backbone_abs_max`、`backbone_abs_max`（`vlln` 后）、`state_abs_max` 和 `v_t_abs_max`。
 文本 mask 一致时，backbone 比较覆盖该样本的所有有效 token 和通道；mask 不一致时不报告 backbone 差值。
 多 rollout worker 时指标放在各自的 `rank_<N>/` 子目录。零差异仅代表这次选中的样本和去噪步，不能排除其他样本上的 batch 效应。
+
+要继续定位 Eagle 内部，设置 `ARENA_RLINF_EAGLE_LAYER_PROBE=true`（也会开启上述同 worker 对照）。
+在 `rollout/batch_vs_single/eagle/` 下按 `vision/patch_input` → `vision/patch_embedding` → `vision/embeddings` →
+`vision/layer_NN` → `vision/output` → `projector/input` → `projector/output` → `text/input` → `text/layer_NN` →
+`text/output` 的顺序看 `abs_max` 和 `abs_mean`。`vision/patch_input` 比较实际送入 patch 投影的像素数据。
+`text/input` 是注入图像特征后的序列，`text/output` 包括最终归一化；`peak_token` 是原序列位置，`peak_is_image=1` 表示图像占位 token，
+`peak_batch` / `peak_single` 是同一坐标的原值。`projector/*_token_delta` 检查视觉 token 总数，`*_mismatched_samples` 检查每个样本的占位符数。
+`vision/backend_*` 和 `text/backend_*` 记录模型当前配置的 attention backend。
+此探针仅支持当前 Eagle3 SigLIP2/Qwen 布局（看 `eagle/supported`），会把样本 0 的各层激活暂存到 CPU，有额外搬运开销，默认关闭。
 训练和评估分开测显存：`play` 没有训练 actor；`train` 还需要为反向传播、优化器状态和权重同步留余量。
 显存不明时，可以先显式设 `ARENA_RLINF_TRAIN_ENVS=1`，再试 2、4。若需从 512 降到 384/256，先在目标分辨率重测 SFT，且 SFT/PPO 使用相同设置。
 
