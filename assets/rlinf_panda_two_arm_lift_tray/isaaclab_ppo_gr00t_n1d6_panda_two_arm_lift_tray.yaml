@@ -123,7 +123,7 @@ actor:
     model_type: gr00t_n1d6
     model_path: ${oc.env:ARENA_RLINF_MODEL_PATH}
     processor_path: ${oc.env:ARENA_RLINF_PROCESSOR_PATH}
-    precision: bf16
+    precision: fp32 # Keep actor master weights and optimizer updates in FP32.
     trust_remote_code: true
     is_lora: false
     # Freeze everything outside action_head (including the entire VL backbone) before FSDP.
@@ -165,17 +165,16 @@ actor:
       value_vlm_mode: mean_token
       padding_value: 1024
   optim:
-    # BF16 parameter storage can round much smaller AdamW updates to zero.
-    lr: ${oc.decode:${oc.env:ARENA_RLINF_ACTOR_LR,5.0e-5}}
+    lr: ${oc.decode:${oc.env:ARENA_RLINF_ACTOR_LR,2e-7}}
     value_lr: ${oc.decode:${oc.env:ARENA_RLINF_VALUE_LR,5.0e-5}}
     adam_beta1: 0.9
     adam_beta2: 0.95
     adam_eps: 1.0e-8
     weight_decay: 0.01
     clip_grad: 1.0
-    # Fixed 40 optimizer steps: 10 critic-only rounds at 4 updates per round.
-    critic_warmup_steps: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_STEPS,40}}
-    critic_warmup_min_explained_variance: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_MIN_EV,"null"}}
+    # At least 160 optimizer steps: 40 critic-only rounds at 4 updates per round.
+    critic_warmup_steps: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_STEPS,160}}
+    critic_warmup_min_explained_variance: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_MIN_EV,0.3}}
   fsdp_config:
     strategy: fsdp
     sharding_strategy: full_shard
@@ -193,9 +192,9 @@ actor:
         - TimestepEmbedding
         - ValueHead
     mixed_precision:
-      param_dtype: ${actor.model.precision}
-      reduce_dtype: ${actor.model.precision}
-      buffer_dtype: ${actor.model.precision}
+      param_dtype: bf16
+      reduce_dtype: bf16
+      buffer_dtype: bf16
 
 rollout:
   group_name: RolloutGroup
@@ -208,6 +207,7 @@ rollout:
   pipeline_stage_num: 1
   model:
     <<: *panda_model
+    precision: bf16
     freeze_vl_backbone: false # The head-only optimizer policy applies only to the training actor.
 
 weight_syncer:
