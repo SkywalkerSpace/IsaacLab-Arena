@@ -120,7 +120,7 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
 
 默认前 **40 个优化步**只训练 value head；每轮 4 步时，热身固定为 **10 轮**，第 **11 轮**开始更新 actor。Rollout EV 只记录，不阻止解冻；只有显式把 `ARENA_RLINF_CRITIC_WARMUP_MIN_EV` 设为数值才重新启用门槛。改变每轮优化次数时按需调整 `ARENA_RLINF_CRITIC_WARMUP_STEPS`。仅作显存冒烟用 `ARENA_RLINF_CRITIC_WARMUP_STEPS=0`；从已完成热身的 checkpoint 续训时不重做热身。
 
-保持 BF16 参数存储和计算，Actor LR 以 `5e-5` 试跑（可用 `ARENA_RLINF_ACTOR_LR` 覆盖），value LR 仍为 `5e-5`，PPO clip 仍为 `±0.10`。这不保证每个参数都能跨过 BF16 舍入门槛；解冻后应检查 action head 权重是否实际变化。热身后，若当前全局 minibatch 的有符号 `approx_kl=-mean(log_ratio)` 超过 `1.5 × 0.01`，丢弃该批梯度并结束本轮优化，不回滚已执行更新。观察 `train/actor/optimizer_batches`、`kl_early_stop` 和 `train/critic/warmup_active`；在 actor 实际更新的轮次验收 `clip_fraction < 0.15`、`approx_kl` 约 `0.01`、`ratio_abs < 0.1`，不要用热身数据代替。默认关闭训练内评估以避免额外仿真显存，热身完成后每 10 轮及训练结束保存；用独立 `play` 比较 SFT 和 PPO。
+Actor LR 以 `5e-5` 试跑（可用 `ARENA_RLINF_ACTOR_LR` 覆盖），value LR 默认 `5e-5`，PPO clip 为 `±0.10`。解冻后应检查 action head 权重是否实际变化；使用 BF16 前向时，也要检查更新是否足以跨过 BF16 舍入门槛。热身后，若当前全局 minibatch 的有符号 `approx_kl=-mean(log_ratio)` 超过 `1.5 × 0.01`，丢弃该批梯度并结束本轮优化，不回滚已执行更新。观察 `train/actor/optimizer_batches`、`kl_early_stop` 和 `train/critic/warmup_active`；在 actor 实际更新的轮次验收 `clip_fraction < 0.15`、`approx_kl` 约 `0.01`、`ratio_abs < 0.1`，不要用热身数据代替。默认关闭训练内评估以避免额外仿真显存，热身完成后每 10 轮及训练结束保存；用独立 `play` 比较 SFT 和 PPO。
 这个预算参考了 [NVIDIA Isaac Lab 的 Trocar 示例](https://docs.nvidia.com/isaaclab/3.0/experimental-features/rl-post-training-for-vla-models)
 和 [RLinf 的 GR00T N1.6 PPO 示例](https://rlinf.readthedocs.io/zh-cn/latest/rst_source/examples/embodied/gr00t.html)，
 但不直接套用 LIBERO 的 `Step500`：这里的任务长度和并行环境数不同。
@@ -179,7 +179,16 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
 
 仿真在 rollout 卡上渲染，四路 RGB 相机默认 **512×512**。可通过 `ARENA_RLINF_CAMERA_SIZE=256` 减少渲染显存和原始相机缓冲。降低分辨率可能影响策略表现，SFT/PPO 都须在目标分辨率上重测。GR00T 的视觉处理器仍可能把画面缩放到固定尺寸；训练仅缓存规范的 `eagle_*` 输入，不重复传输别名，并在一轮完成后释放旧 actor rollout。
 
-训练配置使用 FP32 actor 主权重、FSDP BF16 前向与 BF16 rollout；关闭 AMP autocast，启用 rollout offload，默认启用梯度检查点。训练时将 `RLINF_ROOT` 指向支持 `mixed_precision.cast_forward_inputs` 的 RLinf 源码；未修改的 pip 版不会把此配置传给嵌套 FSDP，GR00T 的 FP32 中间特征可能与 BF16 权重冲突。
+`ARENA_RLINF_PRECISION=bf16` 或 `fp32`（默认）同时切换 actor FSDP 参数、梯度归约、buffer 和 rollout 模型精度。两档都保留 FP32 actor 主权重和 FP32 权重同步 bucket，并关闭 AMP autocast。`train`、`play` 和 `check` 使用同一个开关；启动时查看预检的 `PPO precision` 行确认实际配置。对比 SFT 和 PPO 时使用相同的 `play` 精度。
+
+```bash
+ARENA_RLINF_PRECISION=bf16 ARENA_RLINF_CRITIC_WARMUP_STEPS=40 ARENA_RLINF_LOGPROB_DIAGNOSTICS=true \
+  bash run.sh train "$SFT" --max_iterations 1
+ARENA_RLINF_PRECISION=fp32 ARENA_RLINF_CRITIC_WARMUP_STEPS=40 ARENA_RLINF_LOGPROB_DIAGNOSTICS=true \
+  bash run.sh train "$SFT" --max_iterations 1
+```
+
+训练默认启用 rollout offload 和梯度检查点。训练时将 `RLINF_ROOT` 指向支持 `mixed_precision.cast_forward_inputs` 的 RLinf 源码；未修改的 pip 版不会把此配置传给嵌套 FSDP，GR00T 的 FP32 中间特征可能与 BF16 权重冲突。
 可用 `ARENA_RLINF_TRAIN_STEPS=256` 缩短训练窗口来排查显存问题，不会改变任务超时或评估窗口。
 需要排查梯度检查点时，可用 `ARENA_RLINF_GRAD_CHECKPOINTING=false` 单独关闭。
 

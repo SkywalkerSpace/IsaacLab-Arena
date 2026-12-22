@@ -14,6 +14,7 @@ usage() {
         'Play requires one GPU index (default 3). Single-GPU training defaults to ARENA_RLINF_ACTOR_OFFLOAD=true.' \
         'Python selection: PYTHON_BIN, then the active virtualenv, then IsaacLab/.venv/bin/python.' \
         'For checkpoints: ARENA_RLINF_EVAL_WEIGHTS (play) or ARENA_RLINF_RESUME_DIR (train).' \
+        'Precision: ARENA_RLINF_PRECISION=bf16 or fp32 (default: fp32); sets actor FSDP and rollout precision.' \
         'For play: --num_envs N sets parallel environments (default: 1); ARENA_RLINF_EVAL_ROLLOUTS defaults to 120 windows.' \
         'For play: ARENA_RLINF_EVAL_SEED defaults to 43; use the same seed for SFT and PPO.' \
         'For play: ARENA_RLINF_SIM_DEVICE=cpu switches physics to CPU; default cuda:0. Policy inference still uses the GPU.' \
@@ -47,6 +48,10 @@ shift 2
 case "$mode" in
     check|play|train) ;;
     *) usage >&2; exit 2 ;;
+esac
+case "${ARENA_RLINF_PRECISION-fp32}" in
+    bf16|fp32) ;;
+    *) printf '%s\n' 'ARENA_RLINF_PRECISION must be bf16 or fp32.' >&2; exit 2 ;;
 esac
 export ARENA_RLINF_EPISODE_VIDEO=false
 lab_args=()

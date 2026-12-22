@@ -126,6 +126,15 @@ def main() -> None:
         raise RuntimeError("The config requires a CUDA GPU with BF16 support")
     with initialize_config_dir(config_dir=str(Path(__file__).resolve().parent), version_base="1.1"):
         cfg = compose(config_name=CONFIG_NAME)
+    fsdp = cfg.actor.fsdp_config
+    mixed_precision = fsdp.mixed_precision
+    print(
+        f"PPO precision: actor master={cfg.actor.model.precision}, "
+        f"FSDP param/reduce/buffer={mixed_precision.param_dtype}/{mixed_precision.reduce_dtype}/"
+        f"{mixed_precision.buffer_dtype}, rollout={cfg.rollout.model.precision}, "
+        f"sync bucket={cfg.weight_syncer.bucket.bucket_dtype}, AMP autocast={fsdp.amp_autocast.enabled}",
+        flush=True,
+    )
     head = cfg.actor.model.rl_head_config
     diagnostics_enabled = cfg.algorithm.pre_update_logprob_diagnostics
     diagnostics_env = os.environ.get("ARENA_RLINF_LOGPROB_DIAGNOSTICS")
