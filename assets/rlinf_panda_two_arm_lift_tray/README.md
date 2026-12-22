@@ -77,6 +77,15 @@ ARENA_RLINF_CRITIC_WARMUP_STEPS=0 bash run.sh train "$SFT" --max_iterations 2
 `CUDA_VISIBLE_DEVICES` 第一张卡跑 actor，第二张卡跑 Isaac Sim 和 rollout（默认 `2,3`，两卡机器用 `0,1`）。Actor 仍是一个 FSDP rank，不跨两张卡切分参数。`play` 只用一张卡。用 `ARENA_RLINF_TRAIN_ENVS` 而不是 `train --num_envs`，让预检和实际训练使用相同的采样预算。
 
 ```bash
+
+
+CUDA_VISIBLE_DEVICES=2,3 \
+ARENA_RLINF_PRECISION=fp32 \
+ARENA_RLINF_LOGPROB_DIAGNOSTICS=true \
+ARENA_RLINF_GLOBAL_BATCH_SIZE=160 \
+ARENA_RLINF_CRITIC_WARMUP_STEPS=40 \
+bash run.sh train "$SFT" --max_iterations 50
+
 export RLINF_ROOT=/path/to/updated/RLinf
 export CUDA_VISIBLE_DEVICES=2,3  # 两卡机器改为 0,1
 unset ARENA_RLINF_RESUME_DIR ARENA_RLINF_EVAL_WEIGHTS

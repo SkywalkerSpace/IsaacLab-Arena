@@ -21,7 +21,7 @@ cluster:
 runner:
   task_type: embodied
   only_eval: false
-  max_epochs: 500
+  max_epochs: 375
   max_steps: -1
   # Evaluate checkpoints separately to avoid keeping an extra simulator on the rollout GPU.
   val_check_interval: ${oc.decode:${oc.env:ARENA_RLINF_VAL_CHECK_INTERVAL,-1}}
@@ -173,7 +173,7 @@ actor:
     weight_decay: 0.01
     clip_grad: 1.0
     # At least 160 optimizer steps: 40 critic-only rounds at 4 updates per round.
-    critic_warmup_steps: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_STEPS,160}}
+    critic_warmup_steps: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_STEPS,40}}
     critic_warmup_min_explained_variance: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_MIN_EV,0.7}}
   fsdp_config:
     strategy: fsdp
