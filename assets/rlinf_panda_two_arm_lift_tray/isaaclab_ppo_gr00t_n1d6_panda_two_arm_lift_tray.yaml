@@ -26,7 +26,7 @@ runner:
   # Evaluate checkpoints separately to avoid keeping an extra simulator on the rollout GPU.
   val_check_interval: ${oc.decode:${oc.env:ARENA_RLINF_VAL_CHECK_INTERVAL,-1}}
   save_interval: 10
-  retain_checkpoint_steps: [40,45,50,]
+  retain_checkpoint_steps: [10,20,30,40,50,]
   resume_dir: ${oc.env:ARENA_RLINF_RESUME_DIR,null}
   ckpt_path: ${oc.env:ARENA_RLINF_EVAL_WEIGHTS,null}
   eval_policy_path: ${runner.ckpt_path} # IsaacLab's CLI prints this field; RLinf 0.3.0 loads ckpt_path.
