@@ -25,8 +25,8 @@ runner:
   max_steps: -1
   # Evaluate checkpoints separately to avoid keeping an extra simulator on the rollout GPU.
   val_check_interval: ${oc.decode:${oc.env:ARENA_RLINF_VAL_CHECK_INTERVAL,-1}}
-  save_interval: 10
-  retain_checkpoint_steps: [10,20,30,40,50,]
+  # The training launcher saves warmup completion separately and keeps the latest 3 periodic saves.
+  save_interval: 20
   resume_dir: ${oc.env:ARENA_RLINF_RESUME_DIR,null}
   ckpt_path: ${oc.env:ARENA_RLINF_EVAL_WEIGHTS,null}
   eval_policy_path: ${runner.ckpt_path} # IsaacLab's CLI prints this field; RLinf 0.3.0 loads ckpt_path.
@@ -72,7 +72,7 @@ env:
     total_num_envs: ${oc.decode:${oc.env:ARENA_RLINF_TRAIN_ENVS,4}}
     seed: 42
     placement_bonus: ${oc.decode:${oc.env:ARENA_RLINF_PLACEMENT_BONUS,0.05}}
-    pickup_bonus: ${oc.decode:${oc.env:ARENA_RLINF_PICKUP_BONUS,0.05}}
+    pickup_bonus: ${oc.decode:${oc.env:ARENA_RLINF_PICKUP_BONUS,0.08}}
     rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_TRAIN_ROLLOUTS,5}}
     group_size: 1
     auto_reset: true
@@ -165,7 +165,7 @@ actor:
       value_vlm_mode: mean_token
       padding_value: 1024
   optim:
-    lr: ${oc.decode:${oc.env:ARENA_RLINF_ACTOR_LR,2e-7}}
+    lr: ${oc.decode:${oc.env:ARENA_RLINF_ACTOR_LR,5e-7}}
     value_lr: ${oc.decode:${oc.env:ARENA_RLINF_VALUE_LR,5.0e-5}}
     adam_beta1: 0.9
     adam_beta2: 0.95
@@ -174,7 +174,7 @@ actor:
     clip_grad: 1.0
     # At least 160 optimizer steps: 40 critic-only rounds at 4 updates per round.
     critic_warmup_steps: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_STEPS,40}}
-    critic_warmup_min_explained_variance: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_MIN_EV,0.7}}
+    critic_warmup_min_explained_variance: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_MIN_EV,0.6}}
   fsdp_config:
     strategy: fsdp
     sharding_strategy: full_shard

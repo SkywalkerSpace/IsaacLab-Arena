@@ -60,7 +60,8 @@ class PandaTwoArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
     lift_tray_obj1_path: str = str(_ASSET_DIR / "lift_tray_obj1.usd")
     lift_tray_pot_path: str = str(_ASSET_DIR / "lift_tray_pot.usd")
     success_max_xy_distance: float = 0.10
-    success_max_height_difference: float = 0.10
+    success_max_height_difference: float = 0.13
+    """Pot-frame Z limit [m]: 0.03 m floor + 0.06 m lower cube + 0.03 m upper half-cube + 0.01 m margin."""
     success_max_speed: float = 2.0
     pot_lift_height: float = 0.03
     """Required pot lift above its initial root height for task success [m]."""

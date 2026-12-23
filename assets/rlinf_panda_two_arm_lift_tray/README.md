@@ -129,7 +129,7 @@ RLinf 的 `play` 和 `train` 共用 [Panda 双臂托盘环境](../../isaaclab_ar
 
 默认前 **40 个优化步**只训练 value head；每轮 4 步时，热身固定为 **10 轮**，第 **11 轮**开始更新 actor。Rollout EV 只记录，不阻止解冻；只有显式把 `ARENA_RLINF_CRITIC_WARMUP_MIN_EV` 设为数值才重新启用门槛。改变每轮优化次数时按需调整 `ARENA_RLINF_CRITIC_WARMUP_STEPS`。仅作显存冒烟用 `ARENA_RLINF_CRITIC_WARMUP_STEPS=0`；从已完成热身的 checkpoint 续训时不重做热身。
 
-Actor LR 以 `5e-5` 试跑（可用 `ARENA_RLINF_ACTOR_LR` 覆盖），value LR 默认 `5e-5`，PPO clip 为 `±0.10`。解冻后应检查 action head 权重是否实际变化；使用 BF16 前向时，也要检查更新是否足以跨过 BF16 舍入门槛。热身后，若当前全局 minibatch 的有符号 `approx_kl=-mean(log_ratio)` 超过 `1.5 × 0.01`，丢弃该批梯度并结束本轮优化，不回滚已执行更新。观察 `train/actor/optimizer_batches`、`kl_early_stop` 和 `train/critic/warmup_active`；在 actor 实际更新的轮次验收 `clip_fraction < 0.15`、`approx_kl` 约 `0.01`、`ratio_abs < 0.1`，不要用热身数据代替。默认关闭训练内评估以避免额外仿真显存，热身完成后每 10 轮及训练结束保存；用独立 `play` 比较 SFT 和 PPO。
+Actor LR 以 `5e-5` 试跑（可用 `ARENA_RLINF_ACTOR_LR` 覆盖），value LR 默认 `5e-5`，PPO clip 为 `±0.10`。解冻后应检查 action head 权重是否实际变化；使用 BF16 前向时，也要检查更新是否足以跨过 BF16 舍入门槛。热身后，若当前全局 minibatch 的有符号 `approx_kl=-mean(log_ratio)` 超过 `1.5 × 0.01`，丢弃该批梯度并结束本轮优化，不回滚已执行更新。观察 `train/actor/optimizer_batches`、`kl_early_stop` 和 `train/critic/warmup_active`；在 actor 实际更新的轮次验收 `clip_fraction < 0.15`、`approx_kl` 约 `0.01`、`ratio_abs < 0.1`，不要用热身数据代替。默认关闭训练内评估以避免额外仿真显存；热身完成时单独保存，此后每逢 20 的整数倍 global step 保存。用独立 `play` 比较 SFT 和 PPO。
 这个预算参考了 [NVIDIA Isaac Lab 的 Trocar 示例](https://docs.nvidia.com/isaaclab/3.0/experimental-features/rl-post-training-for-vla-models)
 和 [RLinf 的 GR00T N1.6 PPO 示例](https://rlinf.readthedocs.io/zh-cn/latest/rst_source/examples/embodied/gr00t.html)，
 但不直接套用 LIBERO 的 `Step500`：这里的任务长度和并行环境数不同。
@@ -305,19 +305,19 @@ ARENA_RLINF_VIDEO_DIR=/path/to/eval-videos bash run.sh play "$SFT" --num_envs 4 
 ARENA_RLINF_LOG_DIR=/path/to/training-output bash run.sh train "$SFT"
 ```
 
-训练产物不会写回原始 SFT 目录。热身后，每 10 轮及训练结束时保存。保留本次运行第 20、30 轮及最近两份 checkpoint，不清理其他运行目录或续训来源。例如第 20 轮的路径如下：
+训练产物不会写回原始 SFT 目录。Critic warmup 实际结束时立即保存到 `checkpoints/_warmup/global_step_N/`，不参与自动清理。之后每逢 20 的整数倍 global step 保存到 `checkpoints/global_step_N/`，只保留当前运行最近三份常规 checkpoint，不清理其他运行目录或续训来源。若热身恰好在 20 的整数倍结束，只保存热身 checkpoint；训练结束时也不会在非周期步额外保存。禁用热身或从 checkpoint 续训时，不生成新的热身 checkpoint。例如第 80 步的常规 checkpoint 路径如下：
 
 ```text
 <LAB_ROOT>/logs/rlinf/<时间戳>-panda_two_arm_lift_tray/
-  panda_two_arm_lift_tray_gr00t_n1d6/checkpoints/global_step_20/
+  panda_two_arm_lift_tray_gr00t_n1d6/checkpoints/global_step_80/
     actor/model_state_dict/full_weights.pt
 ```
 
-评估 RLinf 训练后的权重，或恢复训练时，第二个参数仍然是原始 SFT 检查点：
+热身和常规 checkpoint 都可评估或续训；第二个参数仍然是原始 SFT 检查点：
 
 ```bash
 ARENA_RLINF_EVAL_WEIGHTS=/path/to/global_step_N/actor/model_state_dict/full_weights.pt bash run.sh play "$SFT"
-ARENA_RLINF_RESUME_DIR=/path/to/global_step_20 bash run.sh train "$SFT" --max_iterations 30
+ARENA_RLINF_RESUME_DIR=/path/to/global_step_80 bash run.sh train "$SFT" --max_iterations 120
 ```
 
 `play` 在 RLinf 完成 rollout worker 初始化后打印 `PPO POLICY LOADED`，并列出实际使用的 PPO 权重和 SFT 基座路径。未设置 `ARENA_RLINF_EVAL_WEIGHTS` 时则打印 `SFT POLICY LOADED (NO PPO WEIGHTS)`。相对的 PPO 权重路径从调用 `run.sh` 时的目录解析。
