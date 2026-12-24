@@ -113,6 +113,8 @@ def _configure_lift_tray(env_cfg: IsaacLabArenaManagerBasedRLEnvCfg) -> IsaacLab
     env_cfg = set_control_rate_50hz(env_cfg)
     # Render once per control step, after its last physics substep.
     env_cfg.sim.render_interval = env_cfg.decimation
+    # Refresh RTX camera frames before returning observations from a reset.
+    env_cfg.num_rerenders_on_reset = max(1, env_cfg.num_rerenders_on_reset)
     return env_cfg
 
 

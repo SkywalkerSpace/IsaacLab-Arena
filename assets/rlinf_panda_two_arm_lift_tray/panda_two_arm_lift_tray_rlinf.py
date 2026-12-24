@@ -243,8 +243,6 @@ def _make_sim(
 
         cfg.rewards = RewardsCfg()
         cfg.compute_final_obs = True
-        # Refresh RTX frames before returning reset observations, including same-step autoresets.
-        cfg.num_rerenders_on_reset = max(1, cfg.num_rerenders_on_reset)
         env = builder.make_registered(env_cfg=cfg, env_kwargs=kwargs, render_mode="rgb_array").unwrapped
         return _CanonicalJointEnv(env), launcher.app
     except Exception:
