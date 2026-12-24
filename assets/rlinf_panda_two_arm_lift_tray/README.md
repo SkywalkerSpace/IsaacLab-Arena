@@ -18,12 +18,12 @@ cd assets/rlinf_panda_two_arm_lift_tray
 export RLINF_ROOT=/home/mayuhang/RLinf
 export RAY_local_fs_capacity_threshold=1.0
 export CUDA_VISIBLE_DEVICES=3
-export ARENA_RLINF_LOW_RAM=1
+# export ARENA_RLINF_LOW_RAM=1
 unset RLINF_ROOT ARENA_RLINF_NOISE_ANNEAL ARENA_RLINF_PROXIMAL_KL_BETA  # 使用原版 RLinf 与默认配置
-export ARENA_RLINF_EVAL_ROLLOUTS=120
+export ARENA_RLINF_EVAL_ROLLOUTS=50
 export ARENA_RLINF_EVAL_SEED=43
 export ARENA_RLINF_TRAIN_ENVS=4
-export ARENA_RLINF_TRAIN_STEPS=512
+export ARENA_RLINF_TRAIN_STEPS=360
 export ARENA_RLINF_VIDEO_DIR=/home/mayuhang/IsaacLab-Arena/outputs
 export ARENA_RLINF_LOG_DIR=/home/mayuhang/IsaacLab-Arena/models
 
