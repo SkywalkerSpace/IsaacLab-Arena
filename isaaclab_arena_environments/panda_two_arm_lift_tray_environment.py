@@ -110,7 +110,10 @@ def _configure_lift_tray(env_cfg: IsaacLabArenaManagerBasedRLEnvCfg) -> IsaacLab
         env_cfg.demo_recorder_config = SharpaDemoRecorderCfg()
         if not image_obs_list:
             env_cfg.demo_recorder_config.record_pre_step_flat_camera_observations = None
-    return set_control_rate_50hz(env_cfg)
+    env_cfg = set_control_rate_50hz(env_cfg)
+    # Render once per control step, after its last physics substep.
+    env_cfg.sim.render_interval = env_cfg.decimation
+    return env_cfg
 
 
 @register_environment
