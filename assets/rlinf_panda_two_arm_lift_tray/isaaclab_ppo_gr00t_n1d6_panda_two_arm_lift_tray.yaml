@@ -99,7 +99,7 @@ env:
     total_num_envs: 1
     max_steps_per_rollout_epoch: 512
     rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_EVAL_ROLLOUTS,50}}
-    seed: ${oc.decode:${oc.env:ARENA_RLINF_EVAL_SEED,43}}
+    seed: ${oc.decode:${oc.env:ARENA_RLINF_EVAL_SEED,7}}
     placement_bonus: 0.0
     pickup_bonus: 0.0
     is_eval: true
