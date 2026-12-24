@@ -167,6 +167,7 @@ def _make_sim(
             ),
         )
         cfg, kwargs = builder.compose_manager_cfg()
+        cfg.sim.render_interval = 4
         for name in CAMERA_VIDEO_KEYS:
             camera = getattr(cfg.scene, name)
             camera.height = camera.width = camera_size
