@@ -1,0 +1,13 @@
+--- a/rlinf/models/embodiment/gr00t/gr00t_n1d6/gr00t_action_model.py
++++ b/rlinf/models/embodiment/gr00t/gr00t_n1d6/gr00t_action_model.py
+@@ -484,7 +484,10 @@
+             value_embs = vl_embs_value
+         else:
+             value_embs = torch.cat((vl_embs_value, state_features_value), dim=1)
+
++        if self.rl_config.get("detach_critic_input", False):
++            value_embs = value_embs.detach()
++
+         values_vlm = self.value_head(value_embs)[:, 0]
+
+         return values_vlm

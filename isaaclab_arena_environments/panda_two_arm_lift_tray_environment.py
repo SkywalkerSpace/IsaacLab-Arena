@@ -60,8 +60,12 @@ class PandaTwoArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
     lift_tray_obj1_path: str = str(_ASSET_DIR / "lift_tray_obj1.usd")
     lift_tray_pot_path: str = str(_ASSET_DIR / "lift_tray_pot.usd")
     success_max_xy_distance: float = 0.10
-    success_max_height_difference: float = 0.10
-    success_max_speed: float = 2.0
+    success_max_height_difference: float = 0.13
+    """Pot-frame Z limit [m]: 0.03 m floor + 0.06 m lower cube + 0.03 m upper half-cube + 0.01 m margin."""
+    success_max_speed: float = 0.20
+    """Per-axis limit on object velocity relative to the pot [m/s and rad/s]."""
+    success_consecutive_steps: int = 5
+    """Consecutive control steps for which both objects must satisfy the placement check."""
     pot_lift_height: float = 0.03
     """Required pot lift above its initial root height for task success [m]."""
     obj0_reference_offset: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])
@@ -88,6 +92,11 @@ class PandaTwoArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
         ):
             value = getattr(self, name)
             assert math.isfinite(value) and value > 0, f"{name} must be finite and positive"
+        assert (
+            isinstance(self.success_consecutive_steps, int)
+            and not isinstance(self.success_consecutive_steps, bool)
+            and self.success_consecutive_steps > 0
+        ), "success_consecutive_steps must be a positive integer"
         for name in ("obj0_reference_offset", "obj1_reference_offset", "pot_reference_offset"):
             offset = getattr(self, name)
             assert len(offset) == 3 and all(math.isfinite(value) for value in offset), (
@@ -109,7 +118,12 @@ def _configure_lift_tray(env_cfg: IsaacLabArenaManagerBasedRLEnvCfg) -> IsaacLab
         env_cfg.demo_recorder_config = SharpaDemoRecorderCfg()
         if not image_obs_list:
             env_cfg.demo_recorder_config.record_pre_step_flat_camera_observations = None
-    return set_control_rate_50hz(env_cfg)
+    env_cfg = set_control_rate_50hz(env_cfg)
+    # Render once per control step, after its last physics substep.
+    env_cfg.sim.render_interval = env_cfg.decimation
+    # Refresh RTX camera frames before returning observations from a reset.
+    env_cfg.num_rerenders_on_reset = max(1, env_cfg.num_rerenders_on_reset)
+    return env_cfg
 
 
 @register_environment
@@ -346,6 +360,7 @@ class PandaTwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[PandaTwoArmLiftTray
             success_max_xy_distance=cfg.success_max_xy_distance,
             success_max_height_difference=cfg.success_max_height_difference,
             success_max_speed=cfg.success_max_speed,
+            success_consecutive_steps=cfg.success_consecutive_steps,
             obj0_reference_offset=tuple(cfg.obj0_reference_offset),
             obj1_reference_offset=tuple(cfg.obj1_reference_offset),
             pot_reference_offset=tuple(cfg.pot_reference_offset),

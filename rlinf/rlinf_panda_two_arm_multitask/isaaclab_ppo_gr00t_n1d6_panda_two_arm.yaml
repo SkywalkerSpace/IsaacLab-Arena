@@ -1,0 +1,39 @@
+# Copyright (c) 2026, The Isaac Lab Arena Project Developers (https://github.com/isaac-sim/IsaacLab-Arena/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+defaults:
+  - isaaclab_ppo_gr00t_n1d6_panda_two_arm_lift_tray
+  - _self_
+
+hydra:
+  searchpath:
+    - file://${oc.env:ARENA_RLINF_BASE_CONFIG_DIR}
+
+runner:
+  logger:
+    experiment_name: panda_two_arm_multitask_gr00t_n1d6
+
+env:
+  train:
+    # Sum of the fixed per-task slot counts below (one env worker and one pipeline stage).
+    total_num_envs: 1
+    init_params:
+      id: panda_two_arm_multitask
+    tasks:
+      - id: panda_two_arm_lift_tray
+        num_envs: 1
+        instruction: ${oc.env:ARENA_RLINF_INSTRUCTION,'put the two objects in the tray and then lift the tray'}
+      # Add a second real Arena task and increase total_num_envs, e.g.:
+      # - id: panda_two_arm_second_task
+      #   num_envs: 1
+      #   instruction: 'Use the task prompt from the SFT dataset.'
+      #   factory: my_tasks.two_arm:build_second_task
+      #   kwargs: {}
+  eval:
+    total_num_envs: ${oc.decode:${oc.env:ARENA_RLINF_EVAL_ENVS,1}}
+    init_params:
+      id: panda_two_arm_multitask
+    tasks: ${env.train.tasks}
+    task_filter: ${oc.env:ARENA_RLINF_EVAL_TASK,panda_two_arm_lift_tray}

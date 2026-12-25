@@ -15,16 +15,18 @@ hydra:
 cluster:
   num_nodes: 1
   component_placement:
-    # RLinf sets the workers' CUDA mask from this node-local GPU index.
-    actor,env,rollout: ${oc.env:CUDA_VISIBLE_DEVICES,0}
+    actor: ${oc.env:ARENA_RLINF_ACTOR_DEVICE,2}
+    env,rollout: ${oc.env:ARENA_RLINF_ROLLOUT_DEVICE,3}
 
 runner:
   task_type: embodied
   only_eval: false
-  max_epochs: 50
+  max_epochs: 375
   max_steps: -1
-  val_check_interval: -1
-  save_interval: 10
+  # Evaluate checkpoints separately to avoid keeping an extra simulator on the rollout GPU.
+  val_check_interval: ${oc.decode:${oc.env:ARENA_RLINF_VAL_CHECK_INTERVAL,-1}}
+  # The training launcher saves warmup completion separately and keeps the latest 3 periodic saves.
+  save_interval: 20
   resume_dir: ${oc.env:ARENA_RLINF_RESUME_DIR,null}
   ckpt_path: ${oc.env:ARENA_RLINF_EVAL_WEIGHTS,null}
   eval_policy_path: ${runner.ckpt_path} # IsaacLab's CLI prints this field; RLinf 0.3.0 loads ckpt_path.
@@ -41,6 +43,9 @@ algorithm:
   loss_type: actor_critic
   loss_agg_func: token-mean
   update_epoch: 1
+  pre_update_logprob_diagnostics: ${oc.decode:${oc.env:ARENA_RLINF_LOGPROB_DIAGNOSTICS,true}}
+  # Reject a minibatch when its global approximate KL exceeds 1.5 × this target.
+  ppo_target_kl: ${oc.decode:${oc.env:ARENA_RLINF_PPO_TARGET_KL,0.01}}
   reward_type: chunk_level
   logprob_type: chunk_level
   entropy_type: chunk_level
@@ -48,9 +53,11 @@ algorithm:
   gae_lambda: 0.95
   kl_penalty: kl
   kl_beta: 0.0
+  # Off on stock RLinf. Patched RLinf can penalize drift from rollout weights, not from SFT.
+  proximal_kl_beta: ${oc.decode:${oc.env:ARENA_RLINF_PROXIMAL_KL_BETA,0.0}}
   entropy_bonus: 0.0
-  clip_ratio_high: 0.2
-  clip_ratio_low: 0.2
+  clip_ratio_high: 0.10
+  clip_ratio_low: 0.10
   clip_ratio_c: 3.0
   clip_log_ratio_min: -20
   clip_log_ratio_max: 20
@@ -62,9 +69,11 @@ env:
   group_name: EnvGroup
   train: &panda_env
     env_type: isaaclab
-    total_num_envs: ${oc.decode:${oc.env:ARENA_RLINF_TRAIN_ENVS,1}}
+    total_num_envs: ${oc.decode:${oc.env:ARENA_RLINF_TRAIN_ENVS,4}}
     seed: 42
-    rollout_epoch: 1
+    placement_bonus: ${oc.decode:${oc.env:ARENA_RLINF_PLACEMENT_BONUS,0.05}}
+    pickup_bonus: ${oc.decode:${oc.env:ARENA_RLINF_PICKUP_BONUS,0.08}}
+    rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_TRAIN_ROLLOUTS,5}}
     group_size: 1
     auto_reset: true
     ignore_terminations: false
@@ -72,6 +81,7 @@ env:
     # The task's native time_out termination determines actual episode length.
     max_episode_steps: 512
     max_steps_per_rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_TRAIN_STEPS,512}}
+    # Shared with eval. Try 256 to isolate camera/rendering load without changing the rollout budget.
     camera_size: ${oc.decode:${oc.env:ARENA_RLINF_CAMERA_SIZE,512}}
     action_steps: ${actor.model.num_action_chunks}
     randomize_object_poses: ${oc.decode:${oc.env:ARENA_RLINF_RANDOMIZE,true}}
@@ -88,34 +98,41 @@ env:
     <<: *panda_env
     total_num_envs: 1
     max_steps_per_rollout_epoch: 512
-    rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_EVAL_ROLLOUTS,1}}
-    seed: 43
+    rollout_epoch: ${oc.decode:${oc.env:ARENA_RLINF_EVAL_ROLLOUTS,50}}
+    seed: ${oc.decode:${oc.env:ARENA_RLINF_EVAL_SEED,7}}
+    placement_bonus: 0.0
+    pickup_bonus: 0.0
     is_eval: true
+    sim_device: ${oc.env:ARENA_RLINF_SIM_DEVICE,cuda:0}
+    episode_video: ${oc.decode:${oc.env:ARENA_RLINF_EPISODE_VIDEO,false}}
+    episode_video_root: ${oc.env:ARENA_RLINF_VIDEO_DIR,''}
     video_cfg:
       save_video: false
       info_on_video: true
-      video_base_dir: ${runner.logger.log_path}/video/eval
+      video_base_dir: ${runner.logger.log_path}/videos
 
 actor:
   group_name: ActorGroup
   training_backend: fsdp
-  num_gpus: 1
-  micro_batch_size: 1
-  global_batch_size: 8
+  num_gpus: 1 # One FSDP rank, whether the GPU is shared or dedicated.
+  micro_batch_size: ${oc.decode:${oc.env:ARENA_RLINF_MICRO_BATCH_SIZE,4}}
+  global_batch_size: ${oc.decode:${oc.env:ARENA_RLINF_GLOBAL_BATCH_SIZE,160}}
   seed: 1234
-  enable_offload: true
+  enable_offload: ${oc.decode:${oc.env:ARENA_RLINF_ACTOR_OFFLOAD,false}}
   model: &panda_model
     model_type: gr00t_n1d6
     model_path: ${oc.env:ARENA_RLINF_MODEL_PATH}
     processor_path: ${oc.env:ARENA_RLINF_PROCESSOR_PATH}
-    precision: bf16
+    precision: fp32 # Keep actor master weights and optimizer updates in FP32.
     trust_remote_code: true
     is_lora: false
+    # Freeze everything outside action_head (including the entire VL backbone) before FSDP.
+    freeze_vl_backbone: true
     embodiment_tag: new_embodiment
     obs_converter_type: arena_sharpa_panda_dual_arm
     action_dim: 46
-    # The launcher selects the executed prefix; this does not change the native prediction horizon.
-    num_action_chunks: ${oc.decode:${oc.env:ARENA_RLINF_ACTION_STEPS,1}}
+    # Train and play execute the processor's 16-step prefix of the native prediction horizon.
+    num_action_chunks: 16
     denoising_steps: 4
     add_value_head: true
     no_split_modules:
@@ -128,16 +145,19 @@ actor:
       - ExploreNoiseNet
     rl_head_config:
       add_value_head: true
+      compact_ppo_forward_inputs: true
+      ppo_transition_diagnostics: ${oc.decode:${oc.env:ARENA_RLINF_TRANSITION_DIAGNOSTICS,false}}
       noise_method: flow_sde
       joint_logprob: false
       ignore_last: false
       safe_get_logprob: false
-      noise_anneal: false
-      noise_params: [0.7, 0.3, 400]
-      noise_level: 0.5
+      noise_anneal: ${oc.decode:${oc.env:ARENA_RLINF_NOISE_ANNEAL,false}}
+      # Start, end, and duration in rollout/update rounds.
+      noise_params: [0.20, 0.10, 100]
+      noise_level: ${oc.decode:${oc.env:ARENA_RLINF_NOISE_LEVEL,0.20}} # Used only with annealing off.
       # RLinf otherwise perturbs and clips decoded absolute joint angles to [-1, 1].
       action_noise_scale: 0.0
-      chunk_critic_input: false
+      # N1.6's critic reads observation features, not the sampled action chunk.
       detach_critic_input: true
       disable_dropout: true
       use_vlm_value: false
@@ -145,14 +165,16 @@ actor:
       value_vlm_mode: mean_token
       padding_value: 1024
   optim:
-    lr: 5.0e-6
-    value_lr: 1.0e-4
+    lr: ${oc.decode:${oc.env:ARENA_RLINF_ACTOR_LR,5e-7}}
+    value_lr: ${oc.decode:${oc.env:ARENA_RLINF_VALUE_LR,5.0e-5}}
     adam_beta1: 0.9
     adam_beta2: 0.95
     adam_eps: 1.0e-8
     weight_decay: 0.01
     clip_grad: 1.0
-    critic_warmup_steps: 0
+    # At least 160 optimizer steps: 40 critic-only rounds at 4 updates per round.
+    critic_warmup_steps: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_STEPS,40}}
+    critic_warmup_min_explained_variance: ${oc.decode:${oc.env:ARENA_RLINF_CRITIC_WARMUP_MIN_EV,0.6}}
   fsdp_config:
     strategy: fsdp
     sharding_strategy: full_shard
@@ -160,6 +182,8 @@ actor:
     gradient_checkpointing: ${oc.decode:${oc.env:ARENA_RLINF_GRAD_CHECKPOINTING,true}}
     gradient_checkpointing_use_reentrant: false
     wrap_policy:
+      # Keep frozen VL parameters out of the trainable FSDP flat parameters.
+      module_classes_to_wrap: [EagleBackbone]
       transformer_layer_cls_to_wrap:
         - Qwen3DecoderLayer
         - Siglip2EncoderLayer
@@ -168,23 +192,34 @@ actor:
         - TimestepEmbedding
         - ValueHead
     mixed_precision:
-      param_dtype: ${actor.model.precision}
-      reduce_dtype: ${actor.model.precision}
-      buffer_dtype: ${actor.model.precision}
+      # Match rollout precision so PPO replays the same policy before updates.
+      param_dtype: &policy_precision ${oc.env:ARENA_RLINF_PRECISION,fp32}
+      reduce_dtype: *policy_precision
+      buffer_dtype: *policy_precision
+      # Cast floating-point inputs at nested FSDP boundaries.
+      cast_forward_inputs: true
+    amp_autocast:
+      enabled: false
 
 rollout:
   group_name: RolloutGroup
   rollout_backend: huggingface
+  # Compare sample 0 of one processed training batch against a singleton replay.
+  batch_vs_single_probe: ${oc.decode:${oc.env:ARENA_RLINF_BATCH_VS_SINGLE_PROBE,false}}
+  eagle_layer_probe: ${oc.decode:${oc.env:ARENA_RLINF_EAGLE_LAYER_PROBE,false}}
+  eagle_neighbor_probe: ${oc.decode:${oc.env:ARENA_RLINF_EAGLE_NEIGHBOR_PROBE,false}}
   enable_offload: true
   pipeline_stage_num: 1
   model:
     <<: *panda_model
+    precision: *policy_precision
+    freeze_vl_backbone: false # The head-only optimizer policy applies only to the training actor.
 
 weight_syncer:
   type: bucket
   bucket:
     bucket_size: 67108864
-    bucket_dtype: bf16
+    bucket_dtype: fp32
     load_instant: true
 
 reward:

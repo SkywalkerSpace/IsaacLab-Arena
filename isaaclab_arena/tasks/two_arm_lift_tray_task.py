@@ -18,6 +18,7 @@ from isaaclab_arena.environments.shared_tasks.lift_tray import object_lifted, ob
 from isaaclab_arena.progress_tracking.completion_criteria import CompletionCriteria
 from isaaclab_arena.tasks.common.mimic_default_params import MIMIC_DATAGEN_CONFIG_DEFAULTS
 from isaaclab_arena.tasks.goal_pose_task import GoalPoseTask
+from isaaclab_arena.tasks.predicates.temporal import TrueForConsecutiveStepsCfg
 from isaaclab_arena.tasks.task_termination_cfg import TaskTerminationCfg
 
 if TYPE_CHECKING:
@@ -61,6 +62,7 @@ class TwoArmLiftTrayTask(GoalPoseTask):
         success_max_xy_distance: float,
         success_max_height_difference: float,
         success_max_speed: float,
+        success_consecutive_steps: int,
         obj0_reference_offset: tuple[float, ...],
         obj1_reference_offset: tuple[float, ...],
         pot_reference_offset: tuple[float, ...],
@@ -75,6 +77,7 @@ class TwoArmLiftTrayTask(GoalPoseTask):
         self.obj0 = obj0
         self.obj1 = obj1
         self.pickup_height = pickup_height
+        self.success_consecutive_steps = success_consecutive_steps
         self.enable_pose_control = enable_pose_control
         self.containment_params = {
             "obj0_cfg": SceneEntityCfg(obj0.name),
@@ -99,7 +102,10 @@ class TwoArmLiftTrayTask(GoalPoseTask):
         return observations
 
     def get_termination_cfg(self) -> TaskTerminationCfg:
-        success = TerminationTermCfg(func=objects_in_pot, params=self.containment_params.copy())
+        success = TrueForConsecutiveStepsCfg(
+            predicate=TerminationTermCfg(func=objects_in_pot, params=self.containment_params.copy()),
+            required_steps=self.success_consecutive_steps,
+        )
         failures = {}
         for asset in (self.obj0, self.obj1, self.object):
             failures[f"{asset.name}_dropping"] = TerminationTermCfg(
