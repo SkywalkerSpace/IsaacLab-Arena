@@ -62,7 +62,10 @@ class PandaTwoArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
     success_max_xy_distance: float = 0.10
     success_max_height_difference: float = 0.13
     """Pot-frame Z limit [m]: 0.03 m floor + 0.06 m lower cube + 0.03 m upper half-cube + 0.01 m margin."""
-    success_max_speed: float = 2.0
+    success_max_speed: float = 0.20
+    """Per-axis limit on object velocity relative to the pot [m/s and rad/s]."""
+    success_consecutive_steps: int = 5
+    """Consecutive control steps for which both objects must satisfy the placement check."""
     pot_lift_height: float = 0.03
     """Required pot lift above its initial root height for task success [m]."""
     obj0_reference_offset: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])
@@ -89,6 +92,11 @@ class PandaTwoArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
         ):
             value = getattr(self, name)
             assert math.isfinite(value) and value > 0, f"{name} must be finite and positive"
+        assert (
+            isinstance(self.success_consecutive_steps, int)
+            and not isinstance(self.success_consecutive_steps, bool)
+            and self.success_consecutive_steps > 0
+        ), "success_consecutive_steps must be a positive integer"
         for name in ("obj0_reference_offset", "obj1_reference_offset", "pot_reference_offset"):
             offset = getattr(self, name)
             assert len(offset) == 3 and all(math.isfinite(value) for value in offset), (
@@ -160,6 +168,7 @@ class PandaTwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[PandaTwoArmLiftTray
         from isaaclab_arena.scene.scene import Scene
         from isaaclab_arena.tasks.common.mimic_default_params import MIMIC_DATAGEN_CONFIG_DEFAULTS
         from isaaclab_arena.tasks.goal_pose_task import GoalPoseTask
+        from isaaclab_arena.tasks.predicates.temporal import TrueForConsecutiveStepsCfg
         from isaaclab_arena.tasks.task_termination_cfg import TaskTerminationCfg
         from isaaclab_arena.utils.cameras import ArenaCameraCfg
         from isaaclab_arena.utils.configclass import combine_configclass_instances
@@ -385,12 +394,15 @@ class PandaTwoArmLiftTrayEnvironment(ArenaEnvironmentFactory[PandaTwoArmLiftTray
                 return LiftTrayObservationsCfg()
 
             def get_termination_cfg(self) -> TaskTerminationCfg:
-                success = DoneTerm(
-                    func=_objects_in_pot,
-                    params={
-                        **containment_params,
-                        # "min_pot_height": minimum_pot_height,
-                    },
+                success = TrueForConsecutiveStepsCfg(
+                    predicate=DoneTerm(
+                        func=_objects_in_pot,
+                        params={
+                            **containment_params,
+                            # "min_pot_height": minimum_pot_height,
+                        },
+                    ),
+                    required_steps=cfg.success_consecutive_steps,
                 )
                 failures = {}
                 for name in tray_assets:
