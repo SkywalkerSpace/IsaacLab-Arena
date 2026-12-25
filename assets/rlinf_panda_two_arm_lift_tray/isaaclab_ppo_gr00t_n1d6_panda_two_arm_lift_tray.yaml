@@ -25,8 +25,8 @@ runner:
   max_steps: -1
   # Evaluate checkpoints separately to avoid keeping an extra simulator on the rollout GPU.
   val_check_interval: ${oc.decode:${oc.env:ARENA_RLINF_VAL_CHECK_INTERVAL,-1}}
-  # The training launcher saves warmup completion separately and keeps the latest 3 periodic saves.
-  save_interval: 20
+  # The training launcher keeps the latest 3 periodic saves and skips saves during warmup.
+  save_interval: 50
   resume_dir: ${oc.env:ARENA_RLINF_RESUME_DIR,null}
   ckpt_path: ${oc.env:ARENA_RLINF_EVAL_WEIGHTS,null}
   eval_policy_path: ${runner.ckpt_path} # IsaacLab's CLI prints this field; RLinf 0.3.0 loads ckpt_path.
