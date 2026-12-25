@@ -18,11 +18,11 @@ from isaaclab_arena.embodiments.common.arm_mode import ArmMode
 from isaaclab_arena.embodiments.embodiment_base import EmbodimentBase
 from isaaclab_arena.embodiments.sharpa_dual_arm import (
     SharpaDualArm,
+    _hand_joints,
     _joint_action,
     _joint_observation,
     _make_arm,
     _make_stand,
-    _tracked_finger_joints,
 )
 from isaaclab_arena.utils.cameras import ArenaCameraCfg
 from isaaclab_arena.utils.physics_backend import PhysicsBackend
@@ -81,7 +81,7 @@ class SharpaPandaRightArmSceneCfg:
 @configclass
 class SharpaPandaRightArmPolicyCfg(ObservationGroupCfg):
     right_arm_joints = _joint_observation("right", list(PANDA_ARM_JOINT_NAMES))
-    right_hand_joints = _joint_observation("right", _tracked_finger_joints("right"))
+    right_hand_joints = _joint_observation("right", _hand_joints("right"))
     right_palm_pose: ObservationTermCfg | None = None
     concatenate_terms = False
     enable_corruption = False
@@ -171,7 +171,7 @@ class SharpaPandaRightArm(EmbodimentBase):
             right_hand_tracking = SharpaXrActionCfg(
                 asset_name="right_arm",
                 arm_joints=list(PANDA_ARM_JOINT_NAMES),
-                finger_joints=_tracked_finger_joints("right"),
+                finger_joints=_hand_joints("right"),
                 palm_body="right_hand_C_MC",
                 workspace_min=(-0.12, 0.08, 1.02),
                 workspace_max=(0.62, 0.60, 1.50),

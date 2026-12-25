@@ -15,11 +15,10 @@ from isaaclab_arena.environments.isaaclab_arena_manager_based_env import IsaacLa
 from isaaclab_arena.terms.recorders import ArenaEnvRecorderManagerCfg
 from isaaclab_arena.utils.sharpa_schema import (
     COMMAND_MODE,
-    FINGER_BENDS,
-    HAND_ACTION_DIM,
     MOVE_ARM,
     MOVE_FINGERS,
     RIGHT_ARM_SIDES,
+    SHARPA_LAYOUT,
     SIDES,
     WRIST_VALID,
 )
@@ -86,7 +85,10 @@ class _SharpaMimicEnv(IsaacLabArenaManagerBasedRLMimicEnv):
             if action_noise_dict is not None:
                 p = p + action_noise_dict[side] * torch.randn_like(p)
             q = pose_utils.quat_from_matrix(matrix)
-            hands.append(pack_command(torch.cat((p, q), dim=-1), gripper_action_dict[side]))
+            fingers = gripper_action_dict[side]
+            if fingers.shape[-1] != len(SHARPA_LAYOUT.hand_joint_suffixes):
+                raise ValueError(f"Unexpected {side} hand width. Use demos recorded with 22 hand axes.")
+            hands.append(pack_command(torch.cat((p, q), dim=-1), fingers))
         return torch.cat(hands, dim=-1)
 
     def action_to_target_eef_pose(self, action: torch.Tensor) -> dict[str, torch.Tensor]:
@@ -96,16 +98,19 @@ class _SharpaMimicEnv(IsaacLabArenaManagerBasedRLMimicEnv):
         }
 
     def actions_to_gripper_actions(self, actions: torch.Tensor) -> dict[str, torch.Tensor]:
-        return {side: hand[..., FINGER_BENDS] for side, hand in self._split_commands(actions).items()}
+        finger_bends = SHARPA_LAYOUT.finger_bends
+        return {side: hand[..., finger_bends] for side, hand in self._split_commands(actions).items()}
 
     @classmethod
     def _split_commands(cls, actions: torch.Tensor) -> dict[str, torch.Tensor]:
-        action_dim = len(cls.eef_names) * HAND_ACTION_DIM
+        hand_dim = SHARPA_LAYOUT.xr_hand_dim
+        action_dim = len(cls.eef_names) * hand_dim
         if actions.shape[-1] != action_dim:
             raise ValueError(
-                f"Expected a {action_dim}-value Sharpa pose action. Build the task with --control_mode pose."
+                f"Expected a {action_dim}-value Sharpa pose action. "
+                "Use --control_mode pose and demos recorded with 22 hand axes."
             )
-        hands = actions.split(HAND_ACTION_DIM, dim=-1)
+        hands = actions.split(hand_dim, dim=-1)
         if not all(torch.all(hand[..., WRIST_VALID] == COMMAND_MODE) for hand in hands):
             raise ValueError(
                 "Mimic requires robot-frame commands. Re-record old raw XR demos with SharpaDemoRecorderCfg."

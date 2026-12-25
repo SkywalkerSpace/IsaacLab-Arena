@@ -25,11 +25,9 @@ from isaaclab.utils.math import (
 
 from isaaclab_arena.utils.sharpa_schema import (
     COMMAND_MODE,
-    FINGER_BENDS,
-    FINGERS_VALID,
-    HAND_ACTION_DIM,
     MOVE_ARM,
     MOVE_FINGERS,
+    SHARPA_LAYOUT,
     WRIST_VALID,
 )
 
@@ -94,11 +92,12 @@ class SharpaXrAction(ActionTerm):
         if not self._asset.is_fixed_base:
             raise ValueError(f"XR IK requires {cfg.asset_name} to be fixed to the pedestal.")
         self._arm_ids, _ = self._asset.find_joints(cfg.arm_joints, preserve_order=True)
-        self._finger_ids, _ = self._asset.find_joints(cfg.finger_joints, preserve_order=True)
+        self._finger_ids, finger_names = self._asset.find_joints(cfg.finger_joints, preserve_order=True)
         body_ids, _ = self._asset.find_bodies(cfg.palm_body)
-        num_fingers = FINGER_BENDS.stop - FINGER_BENDS.start
-        if len(self._arm_ids) != 7 or len(self._finger_ids) != num_fingers:
-            raise ValueError(f"Expected 7 arm joints and {num_fingers} tracked finger joints on {cfg.asset_name}.")
+        side = cfg.asset_name.removesuffix("_arm")
+        expected_fingers = SHARPA_LAYOUT.robot_joint_names((), (side,))
+        if len(self._arm_ids) != 7 or list(finger_names) != expected_fingers:
+            raise ValueError(f"Expected 7 arm joints and the 22 Sharpa axes in packet order on {cfg.asset_name}.")
         if len(body_ids) != 1 or body_ids[0] == 0:
             raise ValueError(f"Expected one non-root palm link {cfg.palm_body!r} on {cfg.asset_name}.")
         self._palm_id = body_ids[0]
@@ -119,7 +118,7 @@ class SharpaXrAction(ActionTerm):
         )
         arm_limits = self._asset.data.soft_joint_pos_limits.torch[0, self._arm_ids]
         self._ik.set_joint_pos_limits(arm_limits[:, 0], arm_limits[:, 1])
-        self._raw_actions = torch.zeros((self.num_envs, HAND_ACTION_DIM), device=self.device)
+        self._raw_actions = torch.zeros((self.num_envs, SHARPA_LAYOUT.xr_hand_dim), device=self.device)
         self.command_actions = torch.zeros_like(self._raw_actions)
         self._target = torch.zeros((self.num_envs, len(self._joint_ids)), device=self.device)
         self._initialized = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
@@ -128,7 +127,7 @@ class SharpaXrAction(ActionTerm):
         self._prev_wrist = torch.zeros_like(self._raw_actions[:, :7])
         self._wrist_ref = torch.zeros_like(self._prev_wrist)
         self._palm_ref = torch.zeros_like(self._prev_wrist)
-        self._finger_ref = torch.zeros_like(self._raw_actions[:, FINGER_BENDS])
+        self._finger_ref = torch.zeros_like(self._raw_actions[:, SHARPA_LAYOUT.finger_bends])
         self._finger_target_ref = torch.zeros_like(self._finger_ref)
         self._gravity = self._target.new_zeros((self.num_envs, self._num_arm))
         self._workspace_min = self._target.new_tensor(cfg.workspace_min)
@@ -136,7 +135,7 @@ class SharpaXrAction(ActionTerm):
 
     @property
     def action_dim(self) -> int:
-        return HAND_ACTION_DIM
+        return SHARPA_LAYOUT.xr_hand_dim
 
     @property
     def raw_actions(self) -> torch.Tensor:
@@ -169,17 +168,17 @@ class SharpaXrAction(ActionTerm):
         wrist = actions[:, :7]
         quat_norm = torch.linalg.vector_norm(wrist[:, 3:], dim=-1)
         command = actions[:, WRIST_VALID] == COMMAND_MODE
-        flags = actions[:, FINGERS_VALID]
+        flags = actions[:, SHARPA_LAYOUT.finger_valid]
         command_arm = command & ((flags == MOVE_ARM) | (flags == MOVE_ARM + MOVE_FINGERS))
         command_arm &= torch.isfinite(wrist).all(dim=-1) & (quat_norm > 0.5) & (quat_norm < 1.5)
         command_fingers = command & ((flags == MOVE_FINGERS) | (flags == MOVE_ARM + MOVE_FINGERS))
-        command_fingers &= torch.isfinite(actions[:, FINGER_BENDS]).all(dim=-1)
+        command_fingers &= torch.isfinite(actions[:, SHARPA_LAYOUT.finger_bends]).all(dim=-1)
         origin_w = self._env.scene.env_origins
         self.command_actions[:, :3] = p_W_P - origin_w
         self.command_actions[:, 3:7] = standardize_quat(q_W_P)
         self.command_actions[:, WRIST_VALID] = COMMAND_MODE
-        self.command_actions[:, FINGER_BENDS] = self._target[:, self._num_arm :]
-        self.command_actions[:, FINGERS_VALID] = 0.0
+        self.command_actions[:, SHARPA_LAYOUT.finger_bends] = self._target[:, self._num_arm :]
+        self.command_actions[:, SHARPA_LAYOUT.finger_valid] = 0.0
         wrist_valid = (
             (actions[:, WRIST_VALID] == 1.0)
             & torch.isfinite(wrist).all(dim=-1)
@@ -217,7 +216,7 @@ class SharpaXrAction(ActionTerm):
         p_goal_e = (p_goal - origin_w).clamp(self._workspace_min, self._workspace_max)
         self.command_actions[moving, :3] = p_goal_e[moving]
         self.command_actions[moving, 3:7] = standardize_quat(q_goal[moving])
-        self.command_actions[moving, FINGERS_VALID] += MOVE_ARM
+        self.command_actions[moving, SHARPA_LAYOUT.finger_valid] += MOVE_ARM
         p_goal = p_W_P + _limit_norm(p_goal_e + origin_w - p_W_P, self.cfg.max_position_error_m)
         rotation_error = axis_angle_from_quat(quat_mul(q_goal, quat_conjugate(q_W_P)))
         rotation_error = _limit_norm(rotation_error, self.cfg.max_rotation_error_rad)
@@ -249,8 +248,8 @@ class SharpaXrAction(ActionTerm):
         )
 
     def _update_fingers(self, actions: torch.Tensor, wrist_valid: torch.Tensor, command_fingers: torch.Tensor) -> None:
-        bends = actions[:, FINGER_BENDS]
-        valid = wrist_valid & (actions[:, FINGERS_VALID] == 1.0) & torch.isfinite(bends).all(dim=-1)
+        bends = actions[:, SHARPA_LAYOUT.finger_bends]
+        valid = wrist_valid & (actions[:, SHARPA_LAYOUT.finger_valid] == 1.0) & torch.isfinite(bends).all(dim=-1)
         target = self._target[:, self._num_arm :]
         rebase = valid & ~self._fingers_tracked
         self._finger_ref[rebase] = bends[rebase]
@@ -259,8 +258,8 @@ class SharpaXrAction(ActionTerm):
         desired = torch.where(command_fingers[:, None], bends, self._finger_target_ref + (bends - self._finger_ref))
         limits = self._asset.data.joint_pos_limits.torch[:, self._finger_ids]
         # Permit calibrated zero, including joints whose hard lower limit is exactly zero.
-        self.command_actions[moving, FINGER_BENDS] = desired.clamp(limits[..., 0], limits[..., 1])[moving]
-        self.command_actions[moving, FINGERS_VALID] += MOVE_FINGERS
+        self.command_actions[moving, SHARPA_LAYOUT.finger_bends] = desired.clamp(limits[..., 0], limits[..., 1])[moving]
+        self.command_actions[moving, SHARPA_LAYOUT.finger_valid] += MOVE_FINGERS
         self._slew_target(target, desired, limits, moving, self.cfg.finger_speed_rad_s)
         self._fingers_tracked[:] = valid
 

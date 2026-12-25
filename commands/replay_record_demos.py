@@ -6,7 +6,7 @@
 
 Example::
 
-    uv run python assets/replay_record_demos.py --dataset_file datasets/dataset.hdf5 \
+    uv run python commands/replay_record_demos.py --dataset_file datasets/dataset.hdf5 \
         --output_file datasets/dataset_replay.hdf5 --enable_cameras
 
 The task is read from the input dataset unless overridden with ``--task``. By default, replay records
@@ -403,8 +403,12 @@ def main():  # noqa: C901
                         expected_shape = (env.action_manager.total_action_dim,)
                         if tuple(first_action.shape) != expected_shape:
                             hint = "Rebuild the replay environment with the same controller used to record the demo."
-                            if task.split(":")[-1] == "panda_two_arm_lift_tray":
-                                hint += " For Sharpa OpenXR/Mimic demos, pass --control_mode pose."
+                            task_name = task.split(":")[-1]
+                            if task_name == "panda_two_arm_lift_tray" or task_name.startswith("panda_one_arm_"):
+                                hint += (
+                                    " For Panda–Sharpa OpenXR/Mimic demos, pass --control_mode pose and use recordings"
+                                    " with 22 axes per hand."
+                                )
                             raise ValueError(
                                 f"Action shape mismatch: dataset has {tuple(first_action.shape)}, task {task!r} "
                                 f"expects {expected_shape} with action terms {metadata['action_terms']}. {hint}"

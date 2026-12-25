@@ -1,11 +1,11 @@
 {
   "state": {
     "right_arm_joints": {"original_key": "observation.state", "start": 0, "end": 7},
-    "right_hand_joints": {"original_key": "observation.state", "start": 7, "end": 23}
+    "right_hand_joints": {"original_key": "observation.state", "start": 7, "end": 29}
   },
   "action": {
     "right_arm_joints": {"start": 0, "end": 7},
-    "right_hand_joints": {"start": 7, "end": 23}
+    "right_hand_joints": {"start": 7, "end": 29}
   },
   "video": {
     "ego_view": {"original_key": "observation.images.ego_view"},

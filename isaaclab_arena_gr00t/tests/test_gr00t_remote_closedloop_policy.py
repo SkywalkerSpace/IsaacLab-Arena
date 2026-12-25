@@ -21,7 +21,7 @@ from __future__ import annotations
 import numpy as np
 import sys
 import torch
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -142,6 +142,69 @@ def _build_policy(policy_config_yaml: str, scheduler: str = "chunk"):
 
 
 # ------------------------------- tests ------------------------------- #
+
+
+@pytest.mark.parametrize("right_arm_only", [False, True])
+def test_sharpa_policy_rollout_uses_22_axis_hands(monkeypatch, right_arm_only):
+    from isaaclab_arena_gr00t.policy import sharpa_gr00t_policy as sharpa
+
+    sides = ("right",) if right_arm_only else ("left", "right")
+    group_sizes = {}
+    for side in sides:
+        group_sizes[f"{side}_arm_joints"] = 7
+        group_sizes[f"{side}_hand_joints"] = 22
+    cameras = {"ego_view": "robot_pov_cam", "right_wrist": "right_wrist_cam", "front_view": "front_cam"}
+    if not right_arm_only:
+        cameras["left_wrist"] = "left_wrist_cam"
+    modalities = {
+        "video": SimpleNamespace(modality_keys=list(cameras)),
+        "state": SimpleNamespace(modality_keys=list(group_sizes)),
+        "action": SimpleNamespace(modality_keys=list(group_sizes)),
+        "language": SimpleNamespace(modality_keys=["annotation.human.action.task_description"]),
+    }
+    server_actions = {
+        name: np.full((1, 1, size), idx, dtype=np.float32) for idx, (name, size) in enumerate(group_sizes.items())
+    }
+
+    def get_action(observation):
+        assert {name: arr.shape for name, arr in observation["state"].items()} == {
+            name: (1, 1, size) for name, size in group_sizes.items()
+        }
+        return server_actions, None
+
+    fake_client = SimpleNamespace(
+        socket=SimpleNamespace(setsockopt=lambda *args: None),
+        get_modality_config=lambda: modalities,
+        get_action=get_action,
+    )
+    server_client_module = ModuleType("gr00t.policy.server_client")
+    server_client_module.PolicyClient = lambda **kwargs: fake_client
+    monkeypatch.setitem(sys.modules, "gr00t.policy.server_client", server_client_module)
+    if right_arm_only:
+        config = sharpa.SharpaRightArmGr00tPolicyCfg(language_instruction="pick up the object")
+        policy = sharpa.SharpaRightArmGr00tPolicy(config)
+    else:
+        config = sharpa.SharpaGr00tPolicyCfg(language_instruction="pick up the object")
+        policy = sharpa.SharpaGr00tPolicy(config)
+
+    terms = {f"{side}_joint_pos": SimpleNamespace(action_dim=29) for side in sides}
+    width = 29 * len(sides)
+    manager = SimpleNamespace(active_terms=list(terms), total_action_dim=width, get_term=terms.__getitem__)
+    env = SimpleNamespace(unwrapped=SimpleNamespace(num_envs=1, action_manager=manager, device="cpu"))
+    rgb = torch.zeros((1, 512, 512, 3), dtype=torch.uint8)
+    observation = {
+        "policy": {name: torch.zeros((1, size)) for name, size in group_sizes.items()},
+        "camera_obs": {f"{name}_rgb": rgb for name in cameras.values()},
+    }
+
+    action = policy.get_action(env, observation)
+    assert action.shape == (1, width)
+    np.testing.assert_array_equal(action.numpy(), np.concatenate(list(server_actions.values()), axis=-1)[:, 0])
+
+    policy.reset()
+    server_actions["right_hand_joints"] = np.zeros((1, 1, 16), dtype=np.float32)
+    with pytest.raises(ValueError, match="22-axis Sharpa hand layout"):
+        policy.get_action(env, observation)
 
 
 def test_gr00t_client_imports():

@@ -10,6 +10,8 @@ from functools import partial
 import numpy as np
 import torch
 
+from isaaclab_arena.utils.sharpa_schema import LANGUAGE_KEY, RIGHT_ARM_JOINT_FEATURE_GROUPS
+
 TASK_ID = "panda_one_arm_can_sort_random"
 CONVERTER = "arena_sharpa_panda_right_arm"
 CAMERAS = (
@@ -17,9 +19,8 @@ CAMERAS = (
     ("right_wrist_cam_rgb", "right_wrist"),
     ("front_cam_rgb", "front_view"),
 )
-JOINTS = (("right_arm_joints", 7), ("right_hand_joints", 16))
+JOINTS = tuple(RIGHT_ARM_JOINT_FEATURE_GROUPS.items())
 ACTION_DIM = sum(size for _, size in JOINTS)
-LANGUAGE_KEY = "annotation.human.action.task_description"
 
 
 def pack_observations(obs: dict, instruction: str) -> dict:
@@ -30,7 +31,7 @@ def pack_observations(obs: dict, instruction: str) -> dict:
         raise ValueError("Expected three batched Arena RGB images with the same [B,H,W,3] shape")
     joints = [obs["policy"][key] for key, _ in JOINTS]
     if any(value.shape != (main.shape[0], size) for value, (_, size) in zip(joints, JOINTS, strict=True)):
-        raise ValueError("Expected batched Panda–Sharpa joint observations with widths 7 and 16")
+        raise ValueError("Expected batched Panda–Sharpa joint observations with widths 7 and 22")
     return {
         "main_images": main,
         "extra_view_images": torch.stack(extra, dim=1),

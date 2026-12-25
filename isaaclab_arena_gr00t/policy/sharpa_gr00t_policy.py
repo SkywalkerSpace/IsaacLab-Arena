@@ -167,7 +167,10 @@ class _SharpaJointRollout:
         for key, width in self._joint_feature_groups.items():
             values = np.asarray(action[key], dtype=np.float32)
             if values.ndim != 3 or values.shape[0] != 1 or values.shape[-1] != width or not values.shape[1]:
-                raise ValueError(f"Invalid predicted action group {key!r}: {values.shape}.")
+                raise ValueError(
+                    f"Invalid predicted action group {key!r}: expected (1, T, {width}) with T > 0, got {values.shape}. "
+                    "Use a checkpoint trained for the 22-axis Sharpa hand layout."
+                )
             if not np.isfinite(values).all() or horizon not in (None, values.shape[1]):
                 raise ValueError(f"Non-finite or misaligned predicted action group {key!r}.")
             horizon = values.shape[1]
@@ -177,7 +180,7 @@ class _SharpaJointRollout:
 
 @register_policy
 class SharpaGr00tPolicy(_SharpaJointRollout, PolicyBase[SharpaGr00tPolicyCfg]):
-    """Run a bimanual Sharpa checkpoint."""
+    """Run a bimanual Sharpa checkpoint with 58 joint targets."""
 
     name = "sharpa_gr00t"
     _joint_feature_groups = JOINT_FEATURE_GROUPS
@@ -188,7 +191,7 @@ class SharpaGr00tPolicy(_SharpaJointRollout, PolicyBase[SharpaGr00tPolicyCfg]):
 
 @register_policy
 class SharpaRightArmGr00tPolicy(_SharpaJointRollout, PolicyBase[SharpaRightArmGr00tPolicyCfg]):
-    """Run a right-arm Panda–Sharpa checkpoint with three cameras and 23 joint targets."""
+    """Run a right-arm Panda–Sharpa checkpoint with three cameras and 29 joint targets."""
 
     name = "sharpa_right_arm_gr00t"
     _joint_feature_groups = RIGHT_ARM_JOINT_FEATURE_GROUPS

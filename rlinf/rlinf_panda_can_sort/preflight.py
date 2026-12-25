@@ -20,7 +20,7 @@ EMBODIMENT_TAG = "new_embodiment"
 def check_checkpoint(model: Path, processor: Path) -> None:
     config = json.loads((model / "config.json").read_text())
     if config.get("model_type") != "Gr00tN1d6" or config["max_action_dim"] < ACTION_DIM:
-        raise ValueError("Expected a GR00T N1.6 checkpoint with room for 23 action channels")
+        raise ValueError(f"Expected a GR00T N1.6 checkpoint with room for {ACTION_DIM} action channels")
     if not (any(model.glob("*.safetensors")) or any(model.glob("pytorch_model*.bin"))):
         raise ValueError(f"No Hugging Face model weights found in {model}")
     processor_config = json.loads((processor / "processor_config.json").read_text())["processor_kwargs"]

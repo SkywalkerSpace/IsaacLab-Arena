@@ -18,7 +18,7 @@ export TASK_NAME=panda_one_arm_pouring
 export LANGUAGE_INSTRUCTION="pick up the cup, pour the ball into the bowl, then pick up the bowl and place it on the tray"
 
 
-s=assets/command_panda_one_arm.sh
+s=commands/command_panda_one_arm.sh
 bash "$s" record
 bash "$s" annotate
 bash "$s" generate
@@ -74,7 +74,7 @@ python submodules/IsaacLab/scripts/tools/record_demos.py \
   # --enable_cameras
 
 
-python assets/replay_record_demos.py \
+python commands/replay_record_demos.py \
   --device cpu \
   --enable_cameras \
   --dataset_file datasets/${TASK_NAME}_recorded_${NUM_RECORDED_DEMOS}.hdf5 \

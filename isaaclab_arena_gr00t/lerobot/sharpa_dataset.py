@@ -8,12 +8,10 @@ import numpy as np
 from isaaclab_arena.utils.sharpa_schema import (
     COMMAND_MODE,
     FEATURE_GROUPS,
-    FINGER_BENDS,
-    FINGERS_VALID,
-    HAND_ACTION_DIM,
     JOINT_FEATURE_GROUPS,
     POSE_DIM,
     RIGHT_ARM_JOINT_FEATURE_GROUPS,
+    SHARPA_LAYOUT,
     WRIST_VALID,
 )
 
@@ -23,23 +21,24 @@ def extract_sharpa_features(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Read aligned pose state/action rows from a Sharpa HDF5 episode."""
     num_hands = 1 if right_arm_only else 2
-    width = num_hands * HAND_ACTION_DIM
+    width = num_hands * SHARPA_LAYOUT.xr_hand_dim
     raw = np.asarray(trajectory[action_key], dtype=np.float32)
     if raw.ndim != 2 or raw.shape[1] != width or not len(raw):
-        raise ValueError(f"Expected nonempty (T, {width}) Sharpa robot commands, got {raw.shape}.")
-    packets = raw.reshape(-1, num_hands, HAND_ACTION_DIM)
+        raise ValueError(f"Expected nonempty (T, {width}) Sharpa robot commands for 22-axis hands, got {raw.shape}.")
+    packets = raw.reshape(-1, num_hands, SHARPA_LAYOUT.xr_hand_dim)
     if not np.isfinite(packets).all() or not np.all(packets[..., WRIST_VALID] == COMMAND_MODE):
-        raise ValueError("Expected finite Sharpa robot commands (mode 2), not legacy raw XR or processed joint targets.")
-    if not np.isin(packets[..., FINGERS_VALID], (0, 1, 2, 3)).all():
+        raise ValueError("Expected finite Sharpa robot commands (mode 2), not raw XR or processed joint targets.")
+    if not np.isin(packets[..., SHARPA_LAYOUT.finger_valid], (0, 1, 2, 3)).all():
         raise ValueError("Invalid Sharpa command mask.")
-    action = np.concatenate((packets[..., :POSE_DIM], packets[..., FINGER_BENDS]), axis=-1).reshape(len(raw), -1)
+    pose_and_fingers = np.concatenate((packets[..., :POSE_DIM], packets[..., SHARPA_LAYOUT.finger_bends]), axis=-1)
+    action = pose_and_fingers.reshape(len(raw), -1)
     obs = trajectory["obs"]
     groups = []
     for name, width in FEATURE_GROUPS.items():
         if right_arm_only and not name.startswith("right_"):
             continue
-        # The right-arm embodiment reuses its joint observations for the pose hand state.
-        obs_name = "right_hand_joints" if right_arm_only and name == "right_hand" else name
+        # Panda pose recordings may reuse their joint observations for the hand state.
+        obs_name = f"{name}_joints" if name.endswith("_hand") and name not in obs else name
         group = np.asarray(obs[obs_name], dtype=np.float32)
         if group.shape != (len(raw), width) or not np.isfinite(group).all():
             raise ValueError(f"Expected finite obs/{obs_name} with shape {(len(raw), width)}, got {group.shape}.")
@@ -47,7 +46,7 @@ def extract_sharpa_features(
     state = np.concatenate(groups, axis=-1)
     for values in (state, action):
         for hand_index in range(num_hands):
-            offset = hand_index * (POSE_DIM + FINGER_BENDS.stop - FINGER_BENDS.start)
+            offset = hand_index * (POSE_DIM + len(SHARPA_LAYOUT.hand_joint_suffixes))
             quat = values[:, offset + 3 : offset + POSE_DIM]
             norm = np.linalg.norm(quat, axis=-1, keepdims=True)
             if np.any(np.abs(norm - 1.0) > 1e-3):
@@ -70,7 +69,8 @@ def extract_sharpa_joint_features(
     width = sum(feature_groups.values())
     if action.ndim != 2 or action.shape[1] != width or not len(action) or not np.isfinite(action).all():
         raise ValueError(
-            f"Expected finite, nonempty Sharpa processed_actions with shape (T, {width}), got {action.shape}."
+            f"Expected finite, nonempty Sharpa processed_actions with shape (T, {width}) for 22-axis hands, "
+            f"got {action.shape}."
         )
 
     obs = trajectory["obs"]

@@ -21,10 +21,12 @@ import imageio.v2 as imageio
 import pandas as pd
 
 from isaaclab_arena.utils.sharpa_schema import (
-    PANDA_ARM_JOINT_NAMES,
+    JOINT_FEATURE_GROUPS,
+    RIGHT_ARM_JOINT_FEATURE_GROUPS,
     RIGHT_ARM_SIDES,
+    SHARPA_LAYOUT,
+    SIDES,
     feature_names,
-    joint_feature_names,
 )
 from isaaclab_arena_gr00t.lerobot.config.dataset_config import Gr00tDatasetConfig
 from isaaclab_arena_gr00t.lerobot.sharpa_dataset import extract_sharpa_features, extract_sharpa_joint_features
@@ -39,6 +41,11 @@ from isaaclab_arena_gr00t.utils.io_utils import (
 from isaaclab_arena_gr00t.utils.joints_conversion import remap_sim_joints_to_policy_joints
 from isaaclab_arena_gr00t.utils.robot_eef_pose import EefPose
 from isaaclab_arena_gr00t.utils.robot_joints import JointsAbsPosition
+
+_SHARPA_JOINT_GROUPS = {
+    "sharpa_joint": JOINT_FEATURE_GROUPS,
+    "sharpa_right_arm_joint": RIGHT_ARM_JOINT_FEATURE_GROUPS,
+}
 
 
 def _get_video_pairs(config: Gr00tDatasetConfig) -> list[tuple[str, str]]:
@@ -100,6 +107,19 @@ def generate_modality(config: Gr00tDatasetConfig, video_pairs: list[tuple[str, s
     if video_pairs is None:
         video_pairs = _get_video_pairs(config)
     modality = load_json(config.modality_template_path)
+    if config.feature_layout in _SHARPA_JOINT_GROUPS:
+        expected_slices = {}
+        index = 0
+        for name, width in _SHARPA_JOINT_GROUPS[config.feature_layout].items():
+            expected_slices[name] = (index, index + width)
+            index += width
+        for group in ("state", "action"):
+            actual_slices = {name: (spec["start"], spec["end"]) for name, spec in modality[group].items()}
+            if actual_slices != expected_slices:
+                raise ValueError(
+                    f"Modality template {config.modality_template_path} has incorrect {group} slices for "
+                    f"{config.feature_layout!r}: expected {expected_slices}, got {actual_slices}."
+                )
     modality["video"] = {}
     for _, video_key in video_pairs:
         modality_name = video_key.rsplit(".", 1)[-1]
@@ -251,10 +271,9 @@ def get_feature_info(
     """
     if config.feature_layout == "sharpa_pose":
         feature_labels = feature_names()
-    elif config.feature_layout == "sharpa_joint":
-        feature_labels = joint_feature_names(PANDA_ARM_JOINT_NAMES)
-    elif config.feature_layout == "sharpa_right_arm_joint":
-        feature_labels = joint_feature_names(PANDA_ARM_JOINT_NAMES, sides=RIGHT_ARM_SIDES)
+    elif config.feature_layout in _SHARPA_JOINT_GROUPS:
+        sides = RIGHT_ARM_SIDES if config.feature_layout == "sharpa_right_arm_joint" else SIDES
+        feature_labels = SHARPA_LAYOUT.joint_feature_names(sides=sides)
     else:
         policy_joints_config = load_robot_joints_config_from_yaml(config.policy_joints_config_path)
         feature_labels = [name for group in policy_joints_config.values() for name in group]
@@ -284,10 +303,10 @@ def get_feature_info(
 
 
 def _extract_aligned_sharpa_features(trajectory, config: Gr00tDatasetConfig) -> tuple[np.ndarray, np.ndarray]:
-    if config.feature_layout == "sharpa_right_arm_joint":
-        return extract_sharpa_joint_features(trajectory, config.action_name_sim, right_arm_only=True)
-    if config.feature_layout == "sharpa_joint":
-        return extract_sharpa_joint_features(trajectory, config.action_name_sim)
+    if config.feature_layout in _SHARPA_JOINT_GROUPS:
+        return extract_sharpa_joint_features(
+            trajectory, config.action_name_sim, right_arm_only=config.feature_layout == "sharpa_right_arm_joint"
+        )
     return extract_sharpa_features(trajectory, config.action_name_sim)
 
 
@@ -569,6 +588,7 @@ def convert_hdf5_to_lerobot(config: Gr00tDatasetConfig, *, skip_failed_episodes:
 
     try:
         video_pairs = _resolve_video_pairs(config, hdf5_data, trajectory_ids)
+        modality = generate_modality(config, video_pairs)
         if config.feature_layout != "joints":
             for trajectory_id in trajectory_ids:
                 trajectory = hdf5_data[trajectory_id]
@@ -673,7 +693,7 @@ def convert_hdf5_to_lerobot(config: Gr00tDatasetConfig, *, skip_failed_episodes:
 
     # 3.3. Generate modality.json
     modality_path = lerobot_meta_dir / config.modality_fname
-    dump_json(generate_modality(config, video_pairs), modality_path, indent=4)
+    dump_json(modality, modality_path, indent=4)
 
     try:
         # Stop the workers and check errors after the final encode has finished.

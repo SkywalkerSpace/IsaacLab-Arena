@@ -108,7 +108,7 @@ actor:
     is_lora: false
     embodiment_tag: new_embodiment
     obs_converter_type: arena_sharpa_panda_right_arm
-    action_dim: 23
+    action_dim: 29
     # Keep the checkpoint's native 16-step prediction horizon; execute only the first target.
     num_action_chunks: 1
     denoising_steps: 4

@@ -130,7 +130,7 @@ actor:
     freeze_vl_backbone: true
     embodiment_tag: new_embodiment
     obs_converter_type: arena_sharpa_panda_dual_arm
-    action_dim: 46
+    action_dim: 58
     # Train and play execute the processor's 16-step prefix of the native prediction horizon.
     num_action_chunks: 16
     denoising_steps: 4

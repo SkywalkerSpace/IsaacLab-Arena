@@ -22,41 +22,17 @@ from isaaclab_physx.sim.schemas import PhysxArticulationCfg
 from isaaclab_arena.embodiments.common.arm_mode import ArmMode
 from isaaclab_arena.embodiments.embodiment_base import EmbodimentBase
 from isaaclab_arena.utils.physics_backend import PhysicsBackend
-from isaaclab_arena.utils.sharpa_schema import PANDA_ARM_JOINT_NAMES, TRACKED_FINGER_JOINT_SUFFIXES
+from isaaclab_arena.utils.sharpa_schema import PANDA_ARM_JOINT_NAMES, SHARPA_LAYOUT
 
 STAND_HEIGHT = 1.00
 _ARM_SCALE = 1.0
 _ARM_STIFFNESS = 800.0
 _ARM_DAMPING = 55.0
 _MOUNT_X = {"left": -0.25, "right": 0.25}
-_HAND_SUFFIXES = (
-    "1_thumb_CMC_FE",
-    "thumb_CMC_AA",
-    "thumb_MCP_FE",
-    "thumb_MCP_AA",
-    "thumb_IP",
-    "2_index_MCP_FE",
-    "index_MCP_AA",
-    "index_PIP",
-    "index_DIP",
-    "3_middle_MCP_FE",
-    "middle_MCP_AA",
-    "middle_PIP",
-    "middle_DIP",
-    "4_ring_MCP_FE",
-    "ring_MCP_AA",
-    "ring_PIP",
-    "ring_DIP",
-    "5_pinky_CMC",
-    "pinky_MCP_FE",
-    "pinky_MCP_AA",
-    "pinky_PIP",
-    "pinky_DIP",
-)
 
 
 def _hand_joints(side: str) -> list[str]:
-    return [f"{side}_{suffix}" for suffix in _HAND_SUFFIXES]
+    return SHARPA_LAYOUT.robot_joint_names((), (side,))
 
 
 def _ensure_panda_arm_drives(arm) -> None:
@@ -190,14 +166,10 @@ class SharpaJointPositionActionCfg(mdp.JointPositionActionCfg):
     class_type: type = SharpaJointPositionAction
 
 
-def _tracked_finger_joints(side: str) -> list[str]:
-    return [f"{side}_{suffix}" for suffix in TRACKED_FINGER_JOINT_SUFFIXES]
-
-
 def _joint_action(side: str, arm_joints: tuple[str, ...]) -> SharpaJointPositionActionCfg:
     return SharpaJointPositionActionCfg(
         asset_name=f"{side}_arm",
-        joint_names=[*arm_joints, *_tracked_finger_joints(side)],
+        joint_names=[*arm_joints, *_hand_joints(side)],
         preserve_order=True,
         scale=1.0,
         use_default_offset=False,
@@ -262,9 +234,9 @@ class SharpaDualArm(EmbodimentBase):
         self.observation_config = SharpaObservationsCfg(
             policy=SharpaPolicyCfg(
                 left_arm_joints=_joint_observation("left", list(self.arm_joint_names)),
-                left_hand_joints=_joint_observation("left", _tracked_finger_joints("left")),
+                left_hand_joints=_joint_observation("left", _hand_joints("left")),
                 right_arm_joints=_joint_observation("right", list(self.arm_joint_names)),
-                right_hand_joints=_joint_observation("right", _tracked_finger_joints("right")),
+                right_hand_joints=_joint_observation("right", _hand_joints("right")),
             ),
         )
         self.enable_openxr = enable_openxr
@@ -287,7 +259,7 @@ class SharpaDualArm(EmbodimentBase):
             return SharpaXrActionCfg(
                 asset_name=f"{side}_arm",
                 arm_joints=list(self.arm_joint_names),
-                finger_joints=_tracked_finger_joints(side),
+                finger_joints=_hand_joints(side),
                 palm_body=f"{side}_hand_C_MC",
                 # Env-local bounds cover the tray and this arm's pickup slot on the 1 m table.
                 workspace_min=(workspace_x - 0.37, 0.08, 1.02),

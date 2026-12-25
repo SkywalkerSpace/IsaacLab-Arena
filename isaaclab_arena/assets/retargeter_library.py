@@ -23,6 +23,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from isaaclab_arena.assets.register import register_retargeter
+from isaaclab_arena.utils.sharpa_schema import RIGHT_ARM_SIDES, SIDES
 
 if TYPE_CHECKING:
     from isaaclab.devices import DeviceCfg
@@ -79,7 +80,7 @@ class _SharpaOpenXRRetargeter(RetargetterBase):
     """OpenXR pipeline for arms equipped with Sharpa hands."""
 
     device = "openxr"
-    sides = ("left", "right")
+    sides = SIDES
 
     def get_pipeline_builder(self, embodiment: object) -> Callable:
         from isaaclab_arena.embodiments.sharpa_xr_input import build_sharpa_openxr_pipeline
@@ -104,7 +105,7 @@ class SharpaPandaRightArmOpenXRRetargeter(_SharpaOpenXRRetargeter):
     """Retarget only the right OpenXR hand for the single-arm Panda."""
 
     embodiment = "sharpa_panda_right_arm"
-    sides = ("right",)
+    sides = RIGHT_ARM_SIDES
 
 
 @register_retargeter

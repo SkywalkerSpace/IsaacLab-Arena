@@ -13,13 +13,13 @@ cd "$ROOT"
 
 usage() {
   printf '%s\n' \
-    'Usage: bash assets/command_panda.sh STAGE' \
+    'Usage: bash commands/command_panda.sh STAGE' \
     'Stages: record, replay-recorded, annotate, generate, replay-generated, convert,' \
     '        train, open-loop, serve, evaluate' \
     'Task: Panda + Sharpa dual-arm lift-tray.' \
     'Start with 3 demos; keep DATA_SOURCE=recorded to train on the validated recording baseline.' \
     'Set DATA_SOURCE=generated for convert/train/evaluation of the Mimic-generated dataset.' \
-    'Replay and convert again for four-camera training. Evaluation also supports legacy front-view joint checkpoints.' \
+    'Use 22-axis demos and matching checkpoints; old 16-axis data and checkpoints are incompatible.' \
     'Arena: ARENA_PYTHON (default python), optional LAB_ROOT, CLOUDXR_ENV (default cloudxrjs).' \
     'GR00T: optional GROOT_ROOT, BASE_MODEL, MODEL_DIR, CHECKPOINT, CUDA_VISIBLE_DEVICES.' \
     'Run serve in a separate shell before evaluate. Set CHECKPOINT on serve and use the same PORT in both shells.'
@@ -68,7 +68,7 @@ REGISTER=(--external_callback isaaclab_arena.environments.isaaclab_interop.envir
 replay() {
   require_file "$1"
   require_new "$2"
-  run_arena assets/replay_record_demos.py --device cpu --viz none --enable_cameras \
+  run_arena commands/replay_record_demos.py --device cpu --viz none --enable_cameras \
     --camera_names robot_pov_cam left_wrist_cam right_wrist_cam front_cam \
     --dataset_file "$1" --output_file "$2" --validate_success_rate \
     "${REGISTER[@]}" "${POSE_ENV_ARGS[@]}" --randomization_seed "$SEED"

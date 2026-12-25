@@ -111,7 +111,7 @@ ARENA_RLINF_LOGPROB_DIAGNOSTICS=true ARENA_RLINF_ACTOR_LR=1e-6   bash run.sh tra
 
 ## 对齐 Arena SFT 与 RLinf play
 
-`train` 和 `play` 每次推理后都连续执行 16 个环境控制步，与 `assets/command_panda.sh evaluate` 的默认执行节奏一致。GR00T 处理器已将相对动作还原为绝对弧度目标；桥接层不再叠加当前角度，只将模型的左臂 7、左手 16、右臂 7、右手 16 按仿真器实际动作项顺序提交。若某个环境在 chunk 中提前结束，剩余旧目标会丢弃；并行时，该环境保持重置关节位姿，直到其他环境执行完当前 chunk。
+`train` 和 `play` 每次推理后都连续执行 16 个环境控制步，与 `commands/command_panda.sh evaluate` 的默认执行节奏一致。GR00T 处理器已将相对动作还原为绝对弧度目标；桥接层不再叠加当前角度，只将模型的左臂 7、左手 22、右臂 7、右手 22（需使用 58 维关节数据训练的 checkpoint） 按仿真器实际动作项顺序提交。若某个环境在 chunk 中提前结束，剩余旧目标会丢弃；并行时，该环境保持重置关节位姿，直到其他环境执行完当前 chunk。
 
 先用同一个已在 Arena 验证成功的 SFT 检查点看视频：
 

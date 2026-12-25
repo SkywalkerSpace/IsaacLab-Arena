@@ -9,10 +9,11 @@ cd "$ROOT"
 
 usage() {
   printf '%s\n' \
-    'Usage: bash assets/command_panda_one_arm.sh STAGE' \
+    'Usage: bash commands/command_panda_one_arm.sh STAGE' \
     'Stages: record, annotate, generate, replay-recorded, replay-generated, convert,' \
     '        train, open-loop, serve, evaluate' \
     'DATA_SOURCE=recorded (default) or generated selects the replay used for training.' \
+    'Use 22-axis demos and matching checkpoints; old 16-axis data and checkpoints are incompatible.' \
     'For the default task, record demos by placing obj1 first and then obj0.' \
     'Set TASK_NAME=panda_one_arm_box_lid to record and train the handled lid task.' \
     'Set TASK_NAME and LANGUAGE_INSTRUCTION for other right-arm Panda tasks.' \
@@ -77,7 +78,7 @@ REGISTER=(--external_callback isaaclab_arena.environments.isaaclab_interop.envir
 replay() {
   require_file "$1"
   require_new "$2"
-  run_arena assets/replay_record_demos.py --device cpu --viz none --enable_cameras \
+  run_arena commands/replay_record_demos.py --device cpu --viz none --enable_cameras \
     --camera_names robot_pov_cam right_wrist_cam front_cam \
     --dataset_file "$1" --output_file "$2" --validate_success_rate \
     "${REGISTER[@]}" "${POSE_ENV_ARGS[@]}"
