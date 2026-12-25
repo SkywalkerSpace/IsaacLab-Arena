@@ -29,7 +29,7 @@ usage() {
         'For all modes: preflight and console output are saved to logs/rlinf/console under the mode output root.' \
         'Set ARENA_RLINF_RUN_LOG_DIR to override the console log directory (relative to the calling directory).' \
         'For train: --max_iterations N sets the iteration limit; in-training evaluation defaults to off.' \
-        'Checkpoints: keep the warmup completion save and the latest 3 periodic saves (every 20 global steps).' \
+        'Checkpoints: no dedicated warmup save; keep the latest 3 periodic saves (every 50 global steps once warmup is complete).' \
         'For train: ARENA_RLINF_LOGPROB_DIAGNOSTICS defaults to true and logs first, last and whole-round distributions.' \
         'Training: ARENA_RLINF_GRAD_CHECKPOINTING (true/false, default: true).' \
         'Task options: ARENA_RLINF_INSTRUCTION (match SFT), ARENA_RLINF_RANDOMIZE (true/false).'

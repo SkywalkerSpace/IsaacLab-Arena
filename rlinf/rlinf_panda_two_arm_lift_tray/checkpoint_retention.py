@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Save critic warmup completion and retain the latest three periodic checkpoints."""
+"""Retain the latest three periodic checkpoints once critic warmup is complete."""
 
 from functools import wraps
 from pathlib import Path
@@ -28,15 +28,16 @@ def install_checkpoint_retention() -> None:
     @wraps(maybe_eval_and_checkpoint)
     def check_warmup_and_run(runner, step: int) -> dict:
         # Both RLinf training loops call this after all actor ranks finish the round.
-        warmup_step = getattr(runner, "_arena_warmup_checkpoint_step", None)
-        if runner.cfg.actor.optim.critic_warmup_steps and warmup_step is None:
+        warmup_complete = getattr(runner, "_arena_critic_warmup_complete", False)
+        if runner.cfg.actor.optim.critic_warmup_steps and not warmup_complete:
             if not any(runner.actor.is_critic_warmup_active().wait()):
-                checkpoint = _checkpoint_dir(runner, warmup=True)
-                actor_path = checkpoint / "actor"
-                actor_path.mkdir(parents=True)
-                runner.logger.info(f"Saving critic warmup checkpoint: {checkpoint}")
-                runner.actor.save_checkpoint(str(actor_path), runner.global_step).wait()
-                runner._arena_warmup_checkpoint_step = runner.global_step
+                # Dedicated warmup checkpoint disabled; keep this block for future use.
+                # checkpoint = _checkpoint_dir(runner, warmup=True)
+                # actor_path = checkpoint / "actor"
+                # actor_path.mkdir(parents=True)
+                # runner.logger.info(f"Saving critic warmup checkpoint: {checkpoint}")
+                # runner.actor.save_checkpoint(str(actor_path), runner.global_step).wait()
+                runner._arena_critic_warmup_complete = True
         return maybe_eval_and_checkpoint(runner, step)
 
     @wraps(save_checkpoint)
@@ -45,9 +46,8 @@ def install_checkpoint_retention() -> None:
         if interval <= 0 or runner.global_step % interval:
             return  # RLinf also requests a save on the final step; keep only periodic saves.
         if runner.cfg.actor.optim.critic_warmup_steps:
-            warmup_step = getattr(runner, "_arena_warmup_checkpoint_step", None)
-            if warmup_step is None or runner.global_step <= warmup_step:
-                return  # No resumable save during warmup, and no duplicate at completion.
+            if not getattr(runner, "_arena_critic_warmup_complete", False):
+                return  # Do not save while warmup is still active.
 
         save_checkpoint(runner)  # RLinf waits for all actor ranks to finish saving.
         checkpoint = _checkpoint_dir(runner)
