@@ -29,7 +29,9 @@ usage() {
     'DATA_SOURCE=recorded (default) uses replay-recorded; generated uses replay-generated after annotate and generate.' \
     'Keep RECORDED_COUNT (default 200) and GENERATED_COUNT (default 1000) the same across stages.' \
     'Arena: ARENA_PYTHON (default .venv/bin/python), LAB_ROOT, CLOUDXR_ENV.' \
-    'GR00T: GROOT_ROOT, CUDA_VISIBLE_DEVICES, MODEL_DIR, CHECKPOINT. Run serve before evaluate; match PORT.'
+    'GR00T: GROOT_ROOT, CUDA_VISIBLE_DEVICES, MODEL_DIR, CHECKPOINT. Run serve before evaluate; match PORT.' \
+    'Train saves only trainable weights by default (apply the GR00T checkpoint patch; see commands/patch.md).' \
+    'Set SAVE_TRAINABLE_ONLY=0 for full checkpoints.'
 }
 
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -206,12 +208,23 @@ if count == 0 or status not in (0, count % 256):
     require_file "$DATASET/meta/info.json"
     require_new "$MODEL_DIR"
     require_file "$GROOT_ROOT/gr00t/experiment/launch_finetune.py"
+    checkpoint_args=()
+    case "${SAVE_TRAINABLE_ONLY:-1}" in
+      1)
+        [[ -f "$GROOT_ROOT/gr00t/utils/trainable_checkpoint.py" ]] ||
+          fail 'Apply commands/gr00t_trainable_checkpoint.patch before training, or set SAVE_TRAINABLE_ONLY=0.'
+        checkpoint_args+=(--save-trainable-only)
+        ;;
+      0) ;;
+      *) fail 'SAVE_TRAINABLE_ONLY must be 0 or 1.' ;;
+    esac
     run_gr00t gr00t/experiment/launch_finetune.py --dataset-path "$DATASET" --output-dir "$MODEL_DIR" \
       --modality-config-path "$MODALITY" --embodiment-tag NEW_EMBODIMENT --base-model-path "$BASE_MODEL" \
       --num-gpus 1 --global-batch-size "${GLOBAL_BATCH_SIZE:-16}" \
       --gradient-accumulation-steps "${GRAD_ACCUM:-1}" --max-steps "$MAX_STEPS" \
       --save-steps "${SAVE_STEPS:-10000}" --save-total-limit 2 --dataloader-num-workers "${DATALOADER_WORKERS:-4}" \
       --no-tune-llm --no-tune-visual --tune-projector --tune-diffusion-model \
+      ${checkpoint_args[@]+"${checkpoint_args[@]}"} \
       --color-jitter-params brightness 0.3 contrast 0.4 saturation 0.5 hue 0.08
     ;;
   open-loop)

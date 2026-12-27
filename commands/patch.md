@@ -53,3 +53,19 @@ git -C submodules/Isaac-GR00T diff -- gr00t/policy/server_client.py
 git -C submodules/Isaac-GR00T apply --reverse --check ../../commands/server-client.patch &&
   git -C submodules/Isaac-GR00T apply --reverse ../../commands/server-client.patch
 ```
+
+## GR00T 精简 checkpoint
+
+[gr00t_trainable_checkpoint.patch](gr00t_trainable_checkpoint.patch) 适用于仓库固定的 Isaac-GR00T 版本。先在训练机和推理机初始化子模块，再从 **IsaacLab-Arena 仓库根目录**检查和应用：
+
+```bash
+git submodule update --init submodules/Isaac-GR00T
+git -C submodules/Isaac-GR00T apply --check ../../commands/gr00t_trainable_checkpoint.patch &&
+  git -C submodules/Isaac-GR00T apply ../../commands/gr00t_trainable_checkpoint.patch
+```
+
+- `bash commands/command_sharpa.sh train` 默认启用精简保存。训练仍加载完整模型，但定期 checkpoint 和最终模型的权重只保存 `requires_grad=True` 的参数及持久化 buffer。处理器配置、数据统计和定期 checkpoint 的优化器及训练状态仍会保留。
+- 精简模式下，`--no-tune-llm` 会禁用上游默认的顶部 LLM 层微调；无需另外打 `freeze_gr00t_llm.patch`。运行 `SAVE_TRAINABLE_ONLY=0 bash commands/command_sharpa.sh train` 可恢复上游的完整保存和原训练行为。
+- `open-loop` 和 `serve` 仍使用 `CHECKPOINT` 指向 `checkpoint-<step>`（也可指向最终输出目录）；不要指向里面的 `trainable_weights/`。加载时会从 `trainable_weights/base_model.json` 找到训练用的基础模型，叠加微调权重，处理器仍从 checkpoint 读取。已有的完整 checkpoint 无需转换。
+- 精简 checkpoint 不是独立模型。推理机需能访问相同的基础权重；如果本地模型路径已变化，可设 `GR00T_BASE_MODEL_OVERRIDE=/absolute/path/to/same/base`。仅用它重定位相同的权重，不要换模型版本。使用 Hub 基础模型时，会记录 Transformers 提供的 commit revision（若可用）。训练恢复仍必须使用原始基础模型和精简保存模式；Sharpa 的 `train` 脚本仍要求新的输出目录。
+- GR00T 的 `--save-trainable-only` 目前仅支持单 GPU，不支持按最佳评估指标另外保存 checkpoint；其他训练入口默认仍保存完整权重。

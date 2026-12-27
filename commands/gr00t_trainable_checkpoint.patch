@@ -1,0 +1,330 @@
+diff --git a/gr00t/configs/finetune_config.py b/gr00t/configs/finetune_config.py
+index 61a650f..d06987d 100644
+--- a/gr00t/configs/finetune_config.py
++++ b/gr00t/configs/finetune_config.py
+@@ -89,6 +89,9 @@ class FinetuneConfig:
+     save_total_limit: int = 5
+     """Maximum number of checkpoints to keep before older ones are deleted."""
+ 
++    save_trainable_only: bool = False
++    """Save trainable weights and buffers; inference also requires the original base model."""
++
+     num_gpus: int = 1
+     """Number of GPUs available for distributed or single-node training."""
+ 
+diff --git a/gr00t/configs/training/training_config.py b/gr00t/configs/training/training_config.py
+index da488eb..7fd7b24 100755
+--- a/gr00t/configs/training/training_config.py
++++ b/gr00t/configs/training/training_config.py
+@@ -43,6 +43,7 @@ class TrainingConfig:
+     save_total_limit: int = 5
+ 
+     # Model saving
++    save_trainable_only: bool = False
+     save_vl_model: bool = False  # Control whether to save VL model and processor in callbacks
+ 
+     # Checkpoint uploading
+diff --git a/gr00t/experiment/experiment.py b/gr00t/experiment/experiment.py
+index 6a9ad34..518335c 100755
+--- a/gr00t/experiment/experiment.py
++++ b/gr00t/experiment/experiment.py
+@@ -2,6 +2,7 @@
+ import json
+ import logging
+ import os
++import shutil
+ from pathlib import Path
+ import warnings
+ 
+@@ -18,6 +19,7 @@ from gr00t.experiment.trainer import Gr00tTrainer, ProfCallback
+ from gr00t.experiment.utils import BestMetricCheckpointCallback, CheckpointFormatCallback
+ from gr00t.model import MODEL_REGISTRY
+ from gr00t.utils.initial_actions import INITIAL_ACTIONS_FILENAME, save_initial_actions
++from gr00t.utils.trainable_checkpoint import base_model_reference
+ 
+ 
+ def setup_logging(debug: bool = False):
+@@ -98,9 +100,16 @@ def warn_configs(config: Config):
+ 
+ 
+ def run(config: Config):
++    """Main training function."""
+     warn_configs(config)
++    if config.training.save_trainable_only:
++        if config.training.num_gpus != 1 or int(os.environ.get("WORLD_SIZE", "1")) != 1:
++            raise ValueError("Trainable-only checkpoints currently require single-GPU training.")
++        if not config.training.start_from_checkpoint:
++            raise ValueError("Trainable-only checkpoints require a pretrained base model.")
++        if config.training.save_best_eval_metric_name:
++            raise ValueError("Trainable-only checkpoints do not support best-metric saving.")
+ 
+-    """Main training function."""
+     # If using distributed training, initialize the process group
+     if dist.is_initialized():
+         global_rank = dist.get_rank()
+@@ -220,6 +229,13 @@ def run(config: Config):
+         ignore_data_skip=True,
+     )
+ 
++    base_model = None
++    if config.training.save_trainable_only:
++        base_model = base_model_reference(
++            config.training.start_from_checkpoint,
++            getattr(model.config, "_commit_hash", None) or config.model.model_revision,
++        )
++
+     # Create trainer
+     trainer = Gr00tTrainer(
+         model=model,
+@@ -228,6 +244,7 @@ def run(config: Config):
+         eval_dataset=eval_dataset,
+         data_collator=data_collator,
+         multiprocessing_context=config.data.multiprocessing_context,
++        trainable_checkpoint_base=base_model,
+     )
+ 
+     trainer.add_callback(
+@@ -286,6 +303,8 @@ def run(config: Config):
+ 
+     # Save final model
+     trainer.save_model()
++    if config.training.save_trainable_only and trainer.is_world_process_zero():
++        shutil.copytree(processor_dir, output_dir, dirs_exist_ok=True)
+     logging.info(f"Model saved to {output_dir}")
+ 
+     if config.training.assert_loss_less_than is not None:
+diff --git a/gr00t/experiment/launch_finetune.py b/gr00t/experiment/launch_finetune.py
+index f5deb7e..45bbf86 100644
+--- a/gr00t/experiment/launch_finetune.py
++++ b/gr00t/experiment/launch_finetune.py
+@@ -78,6 +78,7 @@ if __name__ == "__main__":
+     config.training.output_dir = ft_config.output_dir
+     config.training.save_steps = ft_config.save_steps
+     config.training.save_total_limit = ft_config.save_total_limit
++    config.training.save_trainable_only = ft_config.save_trainable_only
+     config.training.num_gpus = ft_config.num_gpus
+     config.training.use_wandb = ft_config.use_wandb
+     config.training.max_steps = ft_config.max_steps
+diff --git a/gr00t/experiment/trainer.py b/gr00t/experiment/trainer.py
+index e94a0cd..a315b10 100755
+--- a/gr00t/experiment/trainer.py
++++ b/gr00t/experiment/trainer.py
+@@ -16,6 +16,7 @@ from __future__ import annotations
+ 
+ import logging
+ import os
++from pathlib import Path
+ import queue
+ import threading
+ from typing import Any, Optional
+@@ -25,6 +26,14 @@ from transformers.trainer import TRAINER_STATE_NAME, Trainer, TrainerState, get_
+ from transformers.trainer_callback import TrainerCallback
+ from transformers.trainer_utils import EvalPrediction
+ 
++from gr00t.utils.trainable_checkpoint import (
++    BASE_MODEL_FILE,
++    WEIGHTS_DIR,
++    load_trainable_weights,
++    read_base_model_reference,
++    trainable_state_dict,
++)
++
+ 
+ class ProfCallback(TrainerCallback):
+     def __init__(self, prof):
+@@ -188,6 +197,7 @@ class Gr00tTrainer(Trainer):
+         Args:
+             *args: Positional arguments forwarded to ``Trainer``.
+         """
++        self.trainable_checkpoint_base = kwargs.pop("trainable_checkpoint_base", None)
+         self.action_offset = kwargs.pop("action_offset", None)
+         self.multiprocessing_context = kwargs.pop("multiprocessing_context", "fork")
+         super().__init__(
+@@ -196,6 +206,35 @@ class Gr00tTrainer(Trainer):
+             # compute_metrics=partial(compute_eval_accuracy, action_offset=self.action_offset),
+         )
+ 
++    def _save(self, output_dir=None, state_dict=None):
++        output_dir = Path(output_dir or self.args.output_dir)
++        weights_dir = output_dir / WEIGHTS_DIR
++        if self.trainable_checkpoint_base is None:
++            if weights_dir.exists():
++                raise ValueError(f"Cannot overwrite trainable-only checkpoint at {output_dir}.")
++            return super()._save(str(output_dir), state_dict)
++
++        if not self.args.save_safetensors:
++            raise ValueError("Trainable-only checkpoints require safetensors.")
++        if (output_dir / "config.json").exists():
++            raise ValueError(f"Cannot overwrite full checkpoint at {output_dir}.")
++        if state_dict is None:
++            state_dict = self.model.state_dict()
++        super()._save(str(weights_dir), trainable_state_dict(self.model, state_dict))
++        (weights_dir / BASE_MODEL_FILE).write_text(json.dumps(self.trainable_checkpoint_base) + "\n")
++
++    def _load_from_checkpoint(self, resume_from_checkpoint, model=None):
++        weights_dir = Path(resume_from_checkpoint) / WEIGHTS_DIR
++        if not weights_dir.is_dir():
++            if self.trainable_checkpoint_base is not None:
++                raise ValueError("Cannot resume a full checkpoint in trainable-only mode.")
++            return super()._load_from_checkpoint(resume_from_checkpoint, model=model)
++        if read_base_model_reference(weights_dir) != self.trainable_checkpoint_base:
++            raise ValueError(
++                "To resume a trainable-only checkpoint, use the original base and saving mode."
++            )
++        load_trainable_weights(self.model if model is None else model, weights_dir)
++
+     def log(self, logs: dict[str, float], start_time: Optional[float] = None) -> None:
+         # Hide epoch from logged metrics as it's misleading for Iterable datasets.
+         epoch = self.state.epoch
+diff --git a/gr00t/model/gr00t_n1d6/setup.py b/gr00t/model/gr00t_n1d6/setup.py
+index 7ef6136..e037ea0 100755
+--- a/gr00t/model/gr00t_n1d6/setup.py
++++ b/gr00t/model/gr00t_n1d6/setup.py
+@@ -10,6 +10,7 @@ from gr00t.model.base.model_pipeline import ModelPipeline
+ from gr00t.model.gr00t_n1d6.gr00t_n1d6 import Gr00tN1d6
+ from gr00t.model.gr00t_n1d6.processing_gr00t_n1d6 import Gr00tN1d6Processor
+ from gr00t.model.registry import register_model
++from gr00t.utils.trainable_checkpoint import BASE_MODEL_FILE
+ import numpy as np
+ from termcolor import colored
+ import torch
+@@ -66,6 +67,13 @@ class Gr00tN1d6Pipeline(ModelPipeline):
+         # Build transformers loading kwargs from training config
+ 
+         if self.config.training.start_from_checkpoint is not None:
++            if self.config.training.save_trainable_only:
++                if (Path(self.config.training.start_from_checkpoint) / BASE_MODEL_FILE).is_file():
++                    raise ValueError("Use a full pretrained base, not an existing trainable-weight overlay.")
++            model_overrides = {}
++            if self.config.training.save_trainable_only and not self.config.model.tune_llm:
++                # GR00T otherwise re-enables the top LLM layers even with --no-tune-llm.
++                model_overrides["tune_top_llm_layers"] = 0
+             model, loading_info = AutoModel.from_pretrained(
+                 self.config.training.start_from_checkpoint,
+                 tune_llm=self.config.model.tune_llm,
+@@ -77,11 +85,20 @@ class Gr00tN1d6Pipeline(ModelPipeline):
+                 backbone_trainable_params_fp32=self.config.model.backbone_trainable_params_fp32,
+                 transformers_loading_kwargs=self.transformers_loading_kwargs,
+                 output_loading_info=True,
++                **model_overrides,
+                 **self.transformers_loading_kwargs,
+             )
+ 
+             # Initialize mask_tokens if they are not present in the base checkpoint
+             missing_keys = loading_info.get("missing_keys", [])
++            if self.config.training.save_trainable_only:
++                frozen_keys = {
++                    name for name, param in model.named_parameters(remove_duplicate=False)
++                    if not param.requires_grad
++                }
++                missing_frozen = frozen_keys.intersection(missing_keys)
++                if missing_frozen:
++                    raise ValueError(f"Base model is missing frozen weights: {sorted(missing_frozen)}")
+             mask_token_missing = any("mask_token" in key for key in missing_keys)
+ 
+             if mask_token_missing and model.action_head.mask_token is not None:
+diff --git a/gr00t/policy/gr00t_policy.py b/gr00t/policy/gr00t_policy.py
+index f6457ae..9aff5f8 100644
+--- a/gr00t/policy/gr00t_policy.py
++++ b/gr00t/policy/gr00t_policy.py
+@@ -10,11 +10,12 @@ from typing import Any
+ 
+ import numpy as np
+ import torch
+-from transformers import AutoModel, AutoProcessor
++from transformers import AutoProcessor
+ 
+ from gr00t.data.embodiment_tags import EmbodimentTag
+ from gr00t.data.interfaces import BaseProcessor
+ from gr00t.data.types import MessageType, ModalityConfig, VLAStepData
++from gr00t.utils.trainable_checkpoint import load_policy_model
+ 
+ from .policy import BasePolicy, PolicyWrapper
+ 
+@@ -79,7 +80,7 @@ class Gr00tPolicy(BasePolicy):
+         model_dir = Path(model_path)
+ 
+         # Load the pretrained model and move to target device with bfloat16 precision
+-        model = AutoModel.from_pretrained(model_dir)
++        model = load_policy_model(model_dir)
+         model.eval()  # Set model to evaluation mode
+         model.to(device=device, dtype=torch.bfloat16)
+         self.model = model
+diff --git a/gr00t/utils/trainable_checkpoint.py b/gr00t/utils/trainable_checkpoint.py
+new file mode 100644
+index 0000000..4135c7c
+--- /dev/null
++++ b/gr00t/utils/trainable_checkpoint.py
+@@ -0,0 +1,72 @@
++"""Save and load GR00T checkpoints that depend on a pretrained base model."""
++
++import json
++import os
++from pathlib import Path
++
++from safetensors.torch import load_file
++from transformers import AutoConfig, AutoModel
++from transformers.utils import SAFE_WEIGHTS_INDEX_NAME, SAFE_WEIGHTS_NAME
++
++
++WEIGHTS_DIR = "trainable_weights"
++BASE_MODEL_FILE = "base_model.json"
++
++
++def base_model_reference(source, revision):
++    """Record an absolute local path or a Hub ID and revision."""
++    path = Path(source)
++    if path.is_dir():
++        return {"path": str(path.resolve()), "revision": None}
++    return {"path": str(source), "revision": revision}
++
++
++def trainable_state_dict(model, state_dict):
++    """Keep trainable parameters and persistent buffers, but not frozen parameters."""
++    frozen = {
++        name for name, param in model.named_parameters(remove_duplicate=False) if not param.requires_grad
++    }
++    return {name: tensor for name, tensor in state_dict.items() if name not in frozen}
++
++
++def read_base_model_reference(weights_dir):
++    return json.loads((weights_dir / BASE_MODEL_FILE).read_text())
++
++
++def load_trainable_weights(model, weights_dir):
++    """Overlay saved weights on an already initialized model."""
++    index = weights_dir / SAFE_WEIGHTS_INDEX_NAME
++    single_file = weights_dir / SAFE_WEIGHTS_NAME
++    if single_file.is_file():
++        filenames = [SAFE_WEIGHTS_NAME]
++    else:
++        filenames = sorted(set(json.loads(index.read_text())["weight_map"].values()))
++    missing = set(model.state_dict())
++    for filename in filenames:
++        weights = load_file(str(weights_dir / filename))
++        result = model.load_state_dict(weights, strict=False)
++        if result.unexpected_keys:
++            raise ValueError(f"Unexpected keys in {weights_dir}: {result.unexpected_keys}")
++        missing.intersection_update(result.missing_keys)
++        del weights
++    return missing
++
++
++def load_policy_model(model_dir):
++    """Load a full checkpoint, or recreate a model from its base and saved overlay."""
++    weights_dir = model_dir / WEIGHTS_DIR
++    if not weights_dir.is_dir():
++        if (model_dir / BASE_MODEL_FILE).is_file():
++            raise ValueError(f"Use the checkpoint directory, not its {WEIGHTS_DIR} subdirectory.")
++        return AutoModel.from_pretrained(model_dir)
++
++    base = read_base_model_reference(weights_dir)
++    source = os.environ.get("GR00T_BASE_MODEL_OVERRIDE") or base["path"]
++    config = AutoConfig.from_pretrained(weights_dir)
++    model, loading_info = AutoModel.from_pretrained(
++        source, config=config, revision=base["revision"], output_loading_info=True
++    )
++    missing = load_trainable_weights(model, weights_dir) & set(loading_info["missing_keys"])
++    if missing:
++        raise ValueError(f"Weights missing from both base model and {weights_dir}: {sorted(missing)}")
++    return model
