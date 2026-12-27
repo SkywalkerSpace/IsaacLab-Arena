@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "usd"
 _PICKUP_SPLIT_X_M = 0.10
 _PICKUP_MIN_GAP_M = 0.05
-_PICKUP_Y_M = 0.47
+_PICKUP_Y_M = 0.50
 _POT_XY_M = (0.18, 0.275)
 _POT_YAW_JITTER_RAD = math.radians(3.0)
 
