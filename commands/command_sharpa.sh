@@ -211,7 +211,8 @@ if count == 0 or status not in (0, count % 256):
       --num-gpus 1 --global-batch-size "${GLOBAL_BATCH_SIZE:-16}" \
       --gradient-accumulation-steps "${GRAD_ACCUM:-1}" --max-steps "$MAX_STEPS" \
       --save-steps "${SAVE_STEPS:-10000}" --save-total-limit 2 --dataloader-num-workers "${DATALOADER_WORKERS:-4}" \
-      --no-tune-llm --no-tune-visual --tune-projector --tune-diffusion-model
+      --no-tune-llm --no-tune-visual --tune-projector --tune-diffusion-model \
+      --color-jitter-params brightness 0.3 contrast 0.4 saturation 0.5 hue 0.08
     ;;
   open-loop)
     eval_dataset=${OPEN_LOOP_DATASET:-$DATASET}

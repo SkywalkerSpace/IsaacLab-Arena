@@ -5,12 +5,13 @@
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 import torch
 from isaaclab.envs.common import ViewerCfg
 from isaaclab.envs.mimic_env_cfg import MimicEnvCfg, SubTaskConfig
-from isaaclab.managers import ObservationGroupCfg, ObservationTermCfg, TerminationTermCfg
+from isaaclab.managers import ManagerTermBase, ObservationGroupCfg, ObservationTermCfg, TerminationTermCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.utils.configclass import configclass
 from isaaclab.utils.math import quat_apply, quat_apply_inverse
@@ -23,6 +24,7 @@ from isaaclab_arena.progress_tracking.completion_criteria import CompletionCrite
 from isaaclab_arena.tasks.common.mimic_default_params import MIMIC_DATAGEN_CONFIG_DEFAULTS
 from isaaclab_arena.tasks.task_base import TaskBase
 from isaaclab_arena.tasks.task_termination_cfg import TaskTerminationCfg
+from isaaclab_arena.utils.sharpa_one_arm_geometry import TABLE_SIZE_XYZ_M, TABLE_SURFACE_CENTER_XYZ_M
 
 if TYPE_CHECKING:
     from isaaclab_arena.environments.isaaclab_arena_manager_based_env import IsaacLabArenaManagerBasedRLEnv
@@ -57,6 +59,18 @@ def _target_can_dropped(env: IsaacLabArenaManagerBasedRLEnv) -> torch.Tensor:
     return _target_can_height(env) < 0.5
 
 
+def _can_cylinder_w(T_W_C: torch.Tensor, can_center: tuple[float, float, float]) -> tuple[torch.Tensor, torch.Tensor]:
+    t_W_C, q_W_C = T_W_C[:, :3], T_W_C[:, 3:]
+    center_W = t_W_C + quat_apply(q_W_C, T_W_C.new_tensor(can_center).expand_as(t_W_C))
+    axis_W = quat_apply(q_W_C, T_W_C.new_tensor((0.0, 0.0, 1.0)).expand_as(t_W_C))
+    return center_W, axis_W
+
+
+def _cylinder_half_extent(axis_component: torch.Tensor, radius: float, half_height: float) -> torch.Tensor:
+    # Project the cylinder's axis and circular cross-section onto the requested axes.
+    return half_height * axis_component.abs() + radius * (1.0 - axis_component.square()).clamp_min(0.0).sqrt()
+
+
 def _can_in_box(
     env: IsaacLabArenaManagerBasedRLEnv,
     can_color: str,
@@ -65,42 +79,77 @@ def _can_in_box(
     can_radius: float,
     can_half_height: float,
     box_bounds: tuple[tuple[float, float, float], tuple[float, float, float]],
-    max_speed: float,
+    max_speed: float | None,
 ) -> torch.Tensor:
     world = env.arena_world
     can_name, box_name = f"{can_color}_can", f"{box_color}_box"
-    T_W_C = world.get_pose_w(can_name)
+    center_W, axis_W = _can_cylinder_w(world.get_pose_w(can_name), can_center)
     T_W_B = world.get_pose_w(box_name)
-    t_W_C, q_W_C = T_W_C[:, :3], T_W_C[:, 3:]
     t_W_B, q_W_B = T_W_B[:, :3], T_W_B[:, 3:]
-    center_W = t_W_C + quat_apply(q_W_C, T_W_C.new_tensor(can_center).expand_as(t_W_C))
     center_B = quat_apply_inverse(q_W_B, center_W - t_W_B)
-    axis_W = quat_apply(q_W_C, T_W_C.new_tensor((0.0, 0.0, 1.0)).expand_as(t_W_C))
     axis_B = quat_apply_inverse(q_W_B, axis_W)
-    # Project the cylinder's axis and circular cross-section onto each tray axis.
-    half_extent_B = can_half_height * axis_B.abs() + can_radius * (1.0 - axis_B.square()).clamp_min(0.0).sqrt()
+    half_extent_B = _cylinder_half_extent(axis_B, can_radius, can_half_height)
     can_lo_B, can_hi_B = center_B - half_extent_B, center_B + half_extent_B
     lo_B, hi_B = center_B.new_tensor(box_bounds)
     # Allow small contact penetrations when the cylinder rests against a tray wall.
     inside_xy = ((can_lo_B[:, :2] >= lo_B[:2] - 0.002) & (can_hi_B[:, :2] <= hi_B[:2] + 0.002)).all(dim=1)
     bottom_z = can_lo_B[:, 2]
-    inside_z = (bottom_z >= lo_B[2] - 0.002) & (bottom_z < lo_B[2] + 0.012) & (bottom_z < hi_B[2])
+    inside = inside_xy & (bottom_z >= lo_B[2] - 0.002) & (bottom_z < hi_B[2])
+    if max_speed is None:
+        return inside
     linear_speed = torch.linalg.vector_norm(world.get_root_linear_velocity_w(can_name), dim=1)
     angular_speed = torch.linalg.vector_norm(world.get_root_angular_velocity_w(can_name), dim=1)
-    return inside_xy & inside_z & (linear_speed < max_speed) & (angular_speed < max_speed)
+    return inside & (bottom_z < lo_B[2] + 0.012) & (linear_speed < max_speed) & (angular_speed < max_speed)
 
 
 def _target_can_in_box(
     env: IsaacLabArenaManagerBasedRLEnv,
     can_geometry: dict,
     box_bounds: dict,
-    max_speed: float,
+    max_speed: float | None,
     matching: bool,
 ) -> torch.Tensor:
     blue_box, red_box = CAN_SORT_COLORS if matching else CAN_SORT_COLORS[::-1]
     blue_placed = _can_in_box(env, "blue", blue_box, *can_geometry["blue"], box_bounds[blue_box], max_speed)
     red_placed = _can_in_box(env, "red", red_box, *can_geometry["red"], box_bounds[red_box], max_speed)
     return torch.where(_target_is_blue(env), blue_placed, red_placed)
+
+
+class _TargetCanTippedOnTable(ManagerTermBase):
+    """Fail a pickup when the target can lies on the bare tabletop before its first lift."""
+
+    def __init__(self, cfg: TerminationTermCfg, env: IsaacLabArenaManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self._has_lifted = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+
+    def reset(self, env_ids: torch.Tensor | None = None) -> None:
+        self._has_lifted[slice(None) if env_ids is None else env_ids] = False
+
+    def __call__(
+        self,
+        env: IsaacLabArenaManagerBasedRLEnv,
+        min_height_by_color: dict[str, float],
+        can_geometry: dict,
+        box_bounds: dict,
+    ) -> torch.Tensor:
+        self._has_lifted |= _target_can_lifted(env, min_height_by_color)
+        tipped_on_table = []
+        for color in CAN_SORT_COLORS:
+            can_center, radius, half_height = can_geometry[color]
+            center_W, axis_W = _can_cylinder_w(env.arena_world.get_pose_w(f"{color}_can"), can_center)
+            center_E = center_W - env.scene.env_origins
+            table_center_E = center_E.new_tensor(TABLE_SURFACE_CENTER_XYZ_M)
+            over_table = ((center_E[:, :2] - table_center_E[:2]).abs() <= center_E.new_tensor(TABLE_SIZE_XYZ_M[:2]) / 2)
+            bottom_z_E = center_E[:, 2] - _cylinder_half_extent(axis_W[:, 2], radius, half_height)
+            on_table = over_table.all(dim=1) & ((bottom_z_E - table_center_E[2]).abs() <= 0.005)
+            nearly_horizontal = axis_W[:, 2].abs() <= math.sin(math.radians(15.0))
+            tipped_on_table.append(on_table & nearly_horizontal)
+
+        target_tipped = torch.where(_target_is_blue(env), *tipped_on_table)
+        in_either_box = _target_can_in_box(env, can_geometry, box_bounds, None, matching=True) | _target_can_in_box(
+            env, can_geometry, box_bounds, None, matching=False
+        )
+        return ~self._has_lifted & target_tipped & ~in_either_box
 
 
 @configclass
@@ -181,6 +230,14 @@ class SingleArmCanSortTask(TaskBase):
             success=[_CanSortCompletionCriteria(name="can_in_matching_box", predicate_sequence=[placed])],
             failures={
                 "can_dropping": TerminationTermCfg(func=_target_can_dropped),
+                "can_tipped_on_table": TerminationTermCfg(
+                    func=_TargetCanTippedOnTable,
+                    params={
+                        "min_height_by_color": self.min_height_by_color,
+                        "can_geometry": self.placement_params["can_geometry"],
+                        "box_bounds": self.placement_params["box_bounds"],
+                    },
+                ),
                 "can_in_wrong_box": placed.replace(params={**self.placement_params, "matching": False}),
             },
         )
