@@ -3,9 +3,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import json
 import shutil
 from pathlib import Path
 
+import h5py
 import numpy as np
 import pandas as pd
 import pytest
@@ -72,29 +74,39 @@ def test_g1_convert_hdf5_to_lerobot():
     shutil.rmtree(g1_ds_config.lerobot_data_dir.parent)
 
 
-@pytest.mark.parametrize("right_arm_only", [False, True])
-def test_sharpa_joint_rows_and_modality(tmp_path, right_arm_only):
-    template_dir = Path(__file__).resolve().parents[1] / "embodiments" / "sharpa_panda"
+@pytest.mark.parametrize(
+    "robot_type,arm_width,first_axis",
+    [
+        ("sharpa_panda", 7, "panda_joint1"),
+        ("sharpa_panda_right_arm", 7, "panda_joint1"),
+        ("sharpa_aubo_i5_right_arm", 6, "shoulder_joint"),
+    ],
+)
+def test_sharpa_joint_rows_and_modality(tmp_path, robot_type, arm_width, first_axis):
+    embodiments_dir = Path(__file__).resolve().parents[1] / "embodiments"
+    right_arm_only = robot_type != "sharpa_panda"
+    template_dir = embodiments_dir / ("sharpa_aubo_i5" if arm_width == 6 else "sharpa_panda")
     (tmp_path / "replay.hdf5").touch()
     config = Gr00tDatasetConfig(
         data_root=tmp_path,
         hdf5_name="replay.hdf5",
         feature_layout="sharpa_right_arm_joint" if right_arm_only else "sharpa_joint",
-        robot_type="sharpa_panda_right_arm" if right_arm_only else "sharpa_panda",
-        info_template_path=template_dir / "info.json",
+        robot_type=robot_type,
+        info_template_path=embodiments_dir / "sharpa_panda" / "info.json",
         modality_template_path=template_dir / (
             "modality_right_arm_joint.json" if right_arm_only else "modality_joint.json"
         ),
     )
     sides = ("right",) if right_arm_only else ("left", "right")
-    width = 29 if right_arm_only else 58
+    side_width = arm_width + 22
+    width = len(sides) * side_width
     state = np.arange(2 * width, dtype=np.float32).reshape(2, width)
     action = state + 100
     obs = {}
     for side_idx, side in enumerate(sides):
-        start = 29 * side_idx
-        obs[f"{side}_arm_joints"] = state[:, start : start + 7]
-        obs[f"{side}_hand_joints"] = state[:, start + 7 : start + 29]
+        start = side_width * side_idx
+        obs[f"{side}_arm_joints"] = state[:, start : start + arm_width]
+        obs[f"{side}_hand_joints"] = state[:, start + arm_width : start + side_width]
     replay = {"obs": obs, "processed_actions": action}
     rows = convert_trajectory_to_df(replay, 0, 0, config)["data"]
     np.testing.assert_array_equal(np.stack(rows["observation.state"]), state)
@@ -106,18 +118,50 @@ def test_sharpa_joint_rows_and_modality(tmp_path, right_arm_only):
         names = features[key]["names"]
         assert features[key]["shape"] == (width,)
         for side_idx, side in enumerate(sides):
+            start = side_width * side_idx
+            arm = modality[group][f"{side}_arm_joints"]
+            assert (arm["start"], arm["end"]) == (start, start + arm_width)
+            assert names[start] == f"{side}_{first_axis}"
             hand = modality[group][f"{side}_hand_joints"]
-            assert (hand["start"], hand["end"]) == (29 * side_idx + 7, 29 * (side_idx + 1))
+            assert (hand["start"], hand["end"]) == (start + arm_width, start + side_width)
             hand_names = names[hand["start"] : hand["end"]]
             assert hand_names[0] == f"{side}_1_thumb_CMC_FE"
             assert hand_names[1] == f"{side}_thumb_CMC_AA"
             assert hand_names[17] == f"{side}_5_pinky_CMC"
             assert hand_names[-1] == f"{side}_pinky_DIP"
 
-    legacy_width = 23 if right_arm_only else 46
+    legacy_width = len(sides) * (arm_width + 16)
     replay["processed_actions"] = action[:, :legacy_width]
     with pytest.raises(ValueError, match="22-axis hands"):
         convert_trajectory_to_df(replay, 0, 0, config)
+
+    if arm_width == 6:
+        replay["processed_actions"] = np.zeros((2, 29), dtype=np.float32)
+        with pytest.raises(ValueError, match="22-axis hands"):
+            convert_trajectory_to_df(replay, 0, 0, config)
+        config.modality_template_path = embodiments_dir / "sharpa_panda" / "modality_right_arm_joint.json"
+        with pytest.raises(ValueError, match="incorrect state slices"):
+            generate_modality(config)
+
+
+@pytest.mark.parametrize("metadata", [{}, {"embodiment": "sharpa_panda_right_arm"}])
+def test_aubo_conversion_requires_target_replay_metadata(tmp_path, metadata):
+    embodiments_dir = Path(__file__).resolve().parents[1] / "embodiments"
+    with h5py.File(tmp_path / "replay.hdf5", "w") as hdf5_file:
+        data = hdf5_file.create_group("data")
+        data.attrs["metadata"] = json.dumps(metadata)
+        data.create_group("demo_0")
+    config = Gr00tDatasetConfig(
+        data_root=tmp_path,
+        hdf5_name="replay.hdf5",
+        feature_layout="sharpa_right_arm_joint",
+        robot_type="sharpa_aubo_i5_right_arm",
+        info_template_path=embodiments_dir / "sharpa_panda" / "info.json",
+        modality_template_path=embodiments_dir / "sharpa_aubo_i5" / "modality_right_arm_joint.json",
+    )
+    with pytest.raises(ValueError, match="Replay on the target arm"):
+        convert_hdf5_to_lerobot(config)
+    assert not config.lerobot_data_dir.exists()
 
 
 @pytest.mark.parametrize("right_arm_only", [False, True])

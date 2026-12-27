@@ -3,7 +3,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Register right-arm Panda–Sharpa with GR00T N1.6 using relative joint actions."""
+"""Register single-arm Sharpa modalities with GR00T N1.6 using relative joint actions.
+
+Panda and Aubo I5 use the same modality names. Their LeRobot datasets provide the separate
+joint widths and statistics, so train one checkpoint per arm.
+"""
 
 from gr00t.configs.data.embodiment_configs import register_modality_config
 from gr00t.data.embodiment_tags import EmbodimentTag

@@ -18,6 +18,7 @@ from isaaclab_arena.utils.sharpa_schema import (
     RIGHT_ARM_CAMERA_VIDEO_KEYS,
     RIGHT_ARM_JOINT_FEATURE_GROUPS,
     SIDES,
+    right_arm_joint_feature_groups,
 )
 
 _JOINT_TERM_WIDTHS = {
@@ -38,6 +39,11 @@ class SharpaGr00tPolicyCfg(PolicyCfg):
 @dataclass
 class SharpaRightArmGr00tPolicyCfg(SharpaGr00tPolicyCfg):
     """Configure a right-arm Panda–Sharpa checkpoint."""
+
+
+@dataclass
+class SharpaAuboI5RightArmGr00tPolicyCfg(SharpaGr00tPolicyCfg):
+    """Configure a right-arm Aubo I5–Sharpa checkpoint."""
 
 
 class _SharpaJointRollout:
@@ -169,7 +175,7 @@ class _SharpaJointRollout:
             if values.ndim != 3 or values.shape[0] != 1 or values.shape[-1] != width or not values.shape[1]:
                 raise ValueError(
                     f"Invalid predicted action group {key!r}: expected (1, T, {width}) with T > 0, got {values.shape}. "
-                    "Use a checkpoint trained for the 22-axis Sharpa hand layout."
+                    "Use a checkpoint trained for the same arm and 22-axis Sharpa hand layout."
                 )
             if not np.isfinite(values).all() or horizon not in (None, values.shape[1]):
                 raise ValueError(f"Non-finite or misaligned predicted action group {key!r}.")
@@ -195,5 +201,15 @@ class SharpaRightArmGr00tPolicy(_SharpaJointRollout, PolicyBase[SharpaRightArmGr
 
     name = "sharpa_right_arm_gr00t"
     _joint_feature_groups = RIGHT_ARM_JOINT_FEATURE_GROUPS
-    _joint_term_widths = {"right_joint_pos": sum(RIGHT_ARM_JOINT_FEATURE_GROUPS.values())}
+    _joint_term_widths = {"right_joint_pos": sum(_joint_feature_groups.values())}
+    _camera_video_keys = RIGHT_ARM_CAMERA_VIDEO_KEYS
+
+
+@register_policy
+class SharpaAuboI5RightArmGr00tPolicy(_SharpaJointRollout, PolicyBase[SharpaAuboI5RightArmGr00tPolicyCfg]):
+    """Run a right-arm Aubo I5–Sharpa checkpoint with three cameras and 28 joint targets."""
+
+    name = "sharpa_aubo_i5_right_arm_gr00t"
+    _joint_feature_groups = right_arm_joint_feature_groups("sharpa_aubo_i5_right_arm")
+    _joint_term_widths = {"right_joint_pos": sum(_joint_feature_groups.values())}
     _camera_video_keys = RIGHT_ARM_CAMERA_VIDEO_KEYS

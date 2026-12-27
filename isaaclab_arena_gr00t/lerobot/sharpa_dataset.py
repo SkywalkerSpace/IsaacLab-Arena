@@ -10,9 +10,9 @@ from isaaclab_arena.utils.sharpa_schema import (
     FEATURE_GROUPS,
     JOINT_FEATURE_GROUPS,
     POSE_DIM,
-    RIGHT_ARM_JOINT_FEATURE_GROUPS,
     SHARPA_LAYOUT,
     WRIST_VALID,
+    right_arm_joint_feature_groups,
 )
 
 
@@ -56,7 +56,7 @@ def extract_sharpa_features(
 
 
 def extract_sharpa_joint_features(
-    trajectory, action_key: str, *, right_arm_only: bool = False
+    trajectory, action_key: str, *, right_arm_only: bool = False, right_arm_embodiment: str = "sharpa_panda_right_arm"
 ) -> tuple[np.ndarray, np.ndarray]:
     """Pair pre-step measured positions with the controller targets applied on that step."""
     if action_key != "processed_actions":
@@ -64,7 +64,7 @@ def extract_sharpa_joint_features(
     if action_key not in trajectory:
         raise ValueError("Missing processed_actions; replay the source demos with the current Sharpa workflow.")
     # Replay concatenates action terms in execution order: arm/hand per active side.
-    feature_groups = RIGHT_ARM_JOINT_FEATURE_GROUPS if right_arm_only else JOINT_FEATURE_GROUPS
+    feature_groups = right_arm_joint_feature_groups(right_arm_embodiment) if right_arm_only else JOINT_FEATURE_GROUPS
     action = np.asarray(trajectory[action_key], dtype=np.float32)
     width = sum(feature_groups.values())
     if action.ndim != 2 or action.shape[1] != width or not len(action) or not np.isfinite(action).all():

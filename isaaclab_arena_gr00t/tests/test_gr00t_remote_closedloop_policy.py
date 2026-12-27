@@ -144,17 +144,23 @@ def _build_policy(policy_config_yaml: str, scheduler: str = "chunk"):
 # ------------------------------- tests ------------------------------- #
 
 
-@pytest.mark.parametrize("right_arm_only", [False, True])
-def test_sharpa_policy_rollout_uses_22_axis_hands(monkeypatch, right_arm_only):
+@pytest.mark.parametrize(
+    "policy_name,arm_width,sides",
+    [
+        ("SharpaGr00tPolicy", 7, ("left", "right")),
+        ("SharpaRightArmGr00tPolicy", 7, ("right",)),
+        ("SharpaAuboI5RightArmGr00tPolicy", 6, ("right",)),
+    ],
+)
+def test_sharpa_policy_rollout_uses_22_axis_hands(monkeypatch, policy_name, arm_width, sides):
     from isaaclab_arena_gr00t.policy import sharpa_gr00t_policy as sharpa
 
-    sides = ("right",) if right_arm_only else ("left", "right")
     group_sizes = {}
     for side in sides:
-        group_sizes[f"{side}_arm_joints"] = 7
+        group_sizes[f"{side}_arm_joints"] = arm_width
         group_sizes[f"{side}_hand_joints"] = 22
     cameras = {"ego_view": "robot_pov_cam", "right_wrist": "right_wrist_cam", "front_view": "front_cam"}
-    if not right_arm_only:
+    if "left" in sides:
         cameras["left_wrist"] = "left_wrist_cam"
     modalities = {
         "video": SimpleNamespace(modality_keys=list(cameras)),
@@ -180,15 +186,13 @@ def test_sharpa_policy_rollout_uses_22_axis_hands(monkeypatch, right_arm_only):
     server_client_module = ModuleType("gr00t.policy.server_client")
     server_client_module.PolicyClient = lambda **kwargs: fake_client
     monkeypatch.setitem(sys.modules, "gr00t.policy.server_client", server_client_module)
-    if right_arm_only:
-        config = sharpa.SharpaRightArmGr00tPolicyCfg(language_instruction="pick up the object")
-        policy = sharpa.SharpaRightArmGr00tPolicy(config)
-    else:
-        config = sharpa.SharpaGr00tPolicyCfg(language_instruction="pick up the object")
-        policy = sharpa.SharpaGr00tPolicy(config)
+    policy_cls = getattr(sharpa, policy_name)
+    config = PolicyRegistry().get_policy_cfg_type(policy_cls)(language_instruction="pick up the object")
+    policy = policy_cls(config)
 
-    terms = {f"{side}_joint_pos": SimpleNamespace(action_dim=29) for side in sides}
-    width = 29 * len(sides)
+    side_width = arm_width + 22
+    terms = {f"{side}_joint_pos": SimpleNamespace(action_dim=side_width) for side in sides}
+    width = side_width * len(sides)
     manager = SimpleNamespace(active_terms=list(terms), total_action_dim=width, get_term=terms.__getitem__)
     env = SimpleNamespace(unwrapped=SimpleNamespace(num_envs=1, action_manager=manager, device="cpu"))
     rgb = torch.zeros((1, 512, 512, 3), dtype=torch.uint8)
@@ -204,6 +208,12 @@ def test_sharpa_policy_rollout_uses_22_axis_hands(monkeypatch, right_arm_only):
     policy.reset()
     server_actions["right_hand_joints"] = np.zeros((1, 1, 16), dtype=np.float32)
     with pytest.raises(ValueError, match="22-axis Sharpa hand layout"):
+        policy.get_action(env, observation)
+
+    server_actions["right_hand_joints"] = np.zeros((1, 1, 22), dtype=np.float32)
+    wrong_arm_width = 7 if arm_width == 6 else 6
+    server_actions["right_arm_joints"] = np.zeros((1, 1, wrong_arm_width), dtype=np.float32)
+    with pytest.raises(ValueError, match="Invalid predicted action group 'right_arm_joints'"):
         policy.get_action(env, observation)
 
 

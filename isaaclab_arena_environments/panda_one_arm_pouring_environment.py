@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from isaaclab_arena.assets.register import register_environment
 from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentCfg, ArenaEnvironmentFactory
+from isaaclab_arena.utils.sharpa_schema import validate_right_sharpa_embodiment
 from isaaclab_arena.environments.shared_tasks.pouring import (
     BALL_SCALE,
     CUP_GRASP_MIN_LIFT,
@@ -58,8 +59,7 @@ class PandaOneArmPouringEnvironmentCfg(ArenaEnvironmentCfg):
     pouring_pad_path: str = str(_ASSET_DIR / "pouring_pad.usd")
 
     def __post_init__(self) -> None:
-        if self.embodiment != "sharpa_panda_right_arm":
-            raise ValueError("Panda one-arm pouring requires the 'sharpa_panda_right_arm' embodiment.")
+        validate_right_sharpa_embodiment(self.embodiment)
         if self.teleop_device not in (None, "openxr"):
             raise ValueError("Panda one-arm pouring supports only 'openxr' for teleoperation.")
         if self.control_mode not in ("joint", "pose"):
@@ -86,7 +86,7 @@ class PandaOneArmPouringEnvironment(ArenaEnvironmentFactory[PandaOneArmPouringEn
 
         from isaaclab_arena.assets.object import Object
         from isaaclab_arena.assets.object_type import ObjectType
-        from isaaclab_arena.embodiments.sharpa_panda import configure_sharpa_panda_right_arm_env
+        from isaaclab_arena.embodiments.sharpa_panda import configure_sharpa_right_arm_env
         from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
         from isaaclab_arena.scene.scene import Scene
         from isaaclab_arena.tasks.single_arm_pouring_task import SingleArmPouringTask
@@ -228,7 +228,7 @@ class PandaOneArmPouringEnvironment(ArenaEnvironmentFactory[PandaOneArmPouringEn
             scene=Scene(assets=[table, *props, ground, light]),
             task=task,
             teleop_device=teleop_device,
-            env_cfg_callback=configure_sharpa_panda_right_arm_env,
+            env_cfg_callback=configure_sharpa_right_arm_env,
         )
 
 

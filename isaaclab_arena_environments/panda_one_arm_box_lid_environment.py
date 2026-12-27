@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from isaaclab_arena.assets.register import register_environment
 from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentCfg, ArenaEnvironmentFactory
+from isaaclab_arena.utils.sharpa_schema import validate_right_sharpa_embodiment
 
 if TYPE_CHECKING:
     import torch
@@ -92,8 +93,7 @@ class PandaOneArmBoxLidEnvironmentCfg(ArenaEnvironmentCfg):
     randomization_seed: int | None = 42
 
     def __post_init__(self) -> None:
-        if self.embodiment != "sharpa_panda_right_arm":
-            raise ValueError("Panda one-arm box lid requires the 'sharpa_panda_right_arm' embodiment.")
+        validate_right_sharpa_embodiment(self.embodiment)
         if self.teleop_device not in (None, "openxr"):
             raise ValueError("Panda one-arm box lid supports only 'openxr' for teleoperation.")
         if self.control_mode not in ("joint", "pose"):
@@ -119,7 +119,7 @@ class PandaOneArmBoxLidEnvironment(ArenaEnvironmentFactory[PandaOneArmBoxLidEnvi
 
         from isaaclab_arena.assets.object import Object
         from isaaclab_arena.assets.object_type import ObjectType
-        from isaaclab_arena.embodiments.sharpa_panda import configure_sharpa_panda_right_arm_env
+        from isaaclab_arena.embodiments.sharpa_panda import configure_sharpa_right_arm_env
         from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
         from isaaclab_arena.scene.scene import Scene
         from isaaclab_arena.tasks.single_arm_box_lid_task import SingleArmBoxLidTask
@@ -229,5 +229,5 @@ class PandaOneArmBoxLidEnvironment(ArenaEnvironmentFactory[PandaOneArmBoxLidEnvi
             scene=Scene(assets=[table, lid, box, ground, light]),
             task=task,
             teleop_device=teleop_device,
-            env_cfg_callback=configure_sharpa_panda_right_arm_env,
+            env_cfg_callback=configure_sharpa_right_arm_env,
         )

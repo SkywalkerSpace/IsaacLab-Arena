@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from isaaclab_arena.assets.register import register_environment
 from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentCfg, ArenaEnvironmentFactory
+from isaaclab_arena.utils.sharpa_schema import validate_right_sharpa_embodiment
 from isaaclab_arena.environments.shared_tasks.can_sort_random import (
     BOX_CLOCKWISE_90_ROTATION_XYZW,
     BOX_SCALE,
@@ -58,8 +59,7 @@ class PandaOneArmCanSortRandomEnvironmentCfg(ArenaEnvironmentCfg):
     """Maximum can linear [m/s] and angular [rad/s] speed for a completed placement."""
 
     def __post_init__(self) -> None:
-        if self.embodiment != "sharpa_panda_right_arm":
-            raise ValueError("Panda one-arm can-sort requires the 'sharpa_panda_right_arm' embodiment.")
+        validate_right_sharpa_embodiment(self.embodiment)
         if self.teleop_device not in (None, "openxr"):
             raise ValueError("Panda one-arm can-sort supports only 'openxr' for teleoperation.")
         if self.control_mode not in ("joint", "pose"):
@@ -113,7 +113,7 @@ class PandaOneArmCanSortRandomEnvironment(ArenaEnvironmentFactory[PandaOneArmCan
 
         from isaaclab_arena.assets.object import Object
         from isaaclab_arena.assets.object_type import ObjectType
-        from isaaclab_arena.embodiments.sharpa_panda import configure_sharpa_panda_right_arm_env
+        from isaaclab_arena.embodiments.sharpa_panda import configure_sharpa_right_arm_env
         from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
         from isaaclab_arena.scene.scene import Scene
         from isaaclab_arena.tasks.single_arm_can_sort_task import (
@@ -264,5 +264,5 @@ class PandaOneArmCanSortRandomEnvironment(ArenaEnvironmentFactory[PandaOneArmCan
             scene=Scene(assets=assets),
             task=task,
             teleop_device=teleop_device,
-            env_cfg_callback=configure_sharpa_panda_right_arm_env,
+            env_cfg_callback=configure_sharpa_right_arm_env,
         )

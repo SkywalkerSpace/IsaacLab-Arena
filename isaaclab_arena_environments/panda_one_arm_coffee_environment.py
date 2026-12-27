@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from isaaclab_arena.assets.register import register_environment
 from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentCfg, ArenaEnvironmentFactory
+from isaaclab_arena.utils.sharpa_schema import validate_right_sharpa_embodiment
 
 if TYPE_CHECKING:
     from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
@@ -38,8 +39,7 @@ class PandaOneArmCoffeeEnvironmentCfg(ArenaEnvironmentCfg):
     """Maximum hinge angle from fully closed for success [rad]."""
 
     def __post_init__(self) -> None:
-        if self.embodiment != "sharpa_panda_right_arm":
-            raise ValueError("Panda one-arm coffee requires the 'sharpa_panda_right_arm' embodiment.")
+        validate_right_sharpa_embodiment(self.embodiment)
         if self.teleop_device not in (None, "openxr"):
             raise ValueError("Panda one-arm coffee supports only 'openxr' for teleoperation.")
         if self.control_mode not in ("joint", "pose"):
@@ -68,7 +68,7 @@ class PandaOneArmCoffeeEnvironment(ArenaEnvironmentFactory[PandaOneArmCoffeeEnvi
 
         from isaaclab_arena.assets.object import Object
         from isaaclab_arena.assets.object_type import ObjectType
-        from isaaclab_arena.embodiments.sharpa_panda import configure_sharpa_panda_right_arm_env
+        from isaaclab_arena.embodiments.sharpa_panda import configure_sharpa_right_arm_env
         from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
         from isaaclab_arena.scene.scene import Scene
         from isaaclab_arena.tasks.single_arm_coffee_task import SingleArmCoffeeMimicEnv, SingleArmCoffeeTask
@@ -211,5 +211,5 @@ class PandaOneArmCoffeeEnvironment(ArenaEnvironmentFactory[PandaOneArmCoffeeEnvi
             scene=Scene(assets=[table, pod, machine, ground, light]),
             task=task,
             teleop_device=teleop_device,
-            env_cfg_callback=configure_sharpa_panda_right_arm_env,
+            env_cfg_callback=configure_sharpa_right_arm_env,
         )

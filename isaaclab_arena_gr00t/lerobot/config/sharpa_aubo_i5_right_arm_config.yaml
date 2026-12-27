@@ -1,0 +1,22 @@
+# Copyright (c) 2026, The Isaac Lab Arena Project Developers (https://github.com/isaac-sim/IsaacLab-Arena/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Convert observations and controller targets re-recorded on the target Aubo I5–Sharpa.
+data_root: datasets/
+hdf5_name: panda_one_arm_can_sort_random_sharpa_aubo_i5_right_arm_joint_3cam_replay.hdf5
+language_instruction: "Pick the can and put it in the box of the same color."
+feature_layout: sharpa_right_arm_joint
+robot_type: sharpa_aubo_i5_right_arm
+fps: 50
+action_name_sim: processed_actions
+pov_cam_name_sim: [robot_pov_cam_rgb, right_wrist_cam_rgb, front_cam_rgb]
+video_name_lerobot:
+  - observation.images.ego_view
+  - observation.images.right_wrist
+  - observation.images.front_view
+original_image_size: [512, 512, 3]
+target_image_size: [512, 512, 3]
+info_template_path: isaaclab_arena_gr00t/embodiments/sharpa_panda/info.json
+modality_template_path: isaaclab_arena_gr00t/embodiments/sharpa_aubo_i5/modality_right_arm_joint.json

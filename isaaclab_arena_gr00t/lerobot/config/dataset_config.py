@@ -7,6 +7,8 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from isaaclab_arena.utils.sharpa_schema import RIGHT_ARM_JOINT_NAMES_BY_EMBODIMENT
+
 
 @dataclass
 class Gr00tDatasetConfig:
@@ -163,13 +165,13 @@ class Gr00tDatasetConfig:
         assert self.hdf5_file_path.exists(), f"{self.hdf5_file_path} does not exist"
         if self.feature_layout not in ("joints", "sharpa_pose", "sharpa_joint", "sharpa_right_arm_joint"):
             raise ValueError(f"Unknown dataset feature_layout: {self.feature_layout!r}")
-        expected_robot_type = {
-            "sharpa_joint": "sharpa_panda",
-            "sharpa_right_arm_joint": "sharpa_panda_right_arm",
+        expected_robot_types = {
+            "sharpa_joint": ("sharpa_panda",),
+            "sharpa_right_arm_joint": tuple(RIGHT_ARM_JOINT_NAMES_BY_EMBODIMENT),
         }.get(self.feature_layout)
-        if expected_robot_type is not None and self.robot_type != expected_robot_type:
+        if expected_robot_types is not None and self.robot_type not in expected_robot_types:
             raise ValueError(
-                f"Dataset layout {self.feature_layout!r} requires robot_type {expected_robot_type!r}, "
+                f"Dataset layout {self.feature_layout!r} requires robot_type in {expected_robot_types!r}, "
                 f"got {self.robot_type!r}."
             )
         if self.feature_layout == "joints":

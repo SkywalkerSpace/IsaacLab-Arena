@@ -8,10 +8,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING
 
 from isaaclab_arena.assets.register import register_environment
 from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentCfg, ArenaEnvironmentFactory
+from isaaclab_arena.utils.sharpa_schema import validate_right_sharpa_embodiment
 
 if TYPE_CHECKING:
     from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
@@ -25,8 +26,7 @@ _TABLE_HEIGHT = 1.0
 class PandaOneArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
     """Configure the right-arm Panda pick-and-place tray task."""
 
-    _required_embodiment: ClassVar[str] = "sharpa_panda_right_arm"
-    embodiment: str = _required_embodiment
+    embodiment: str = "sharpa_panda_right_arm"
     teleop_device: str | None = None
     control_mode: str = "joint"
     """Use 'pose' for XR recording, replay and Mimic, and 'joint' for joint-target rollout."""
@@ -45,8 +45,7 @@ class PandaOneArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
     pot_reference_offset: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])
 
     def __post_init__(self) -> None:
-        if self.embodiment != self._required_embodiment:
-            raise ValueError(f"This task requires the {self._required_embodiment!r} embodiment; got {self.embodiment!r}.")
+        validate_right_sharpa_embodiment(self.embodiment)
         if self.teleop_device not in (None, "openxr"):
             raise ValueError("Panda one-arm lift-tray supports only 'openxr' for teleoperation.")
         if self.control_mode not in ("joint", "pose"):
@@ -85,7 +84,7 @@ class PandaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[PandaOneArmLiftTray
 
         from isaaclab_arena.assets.object import Object
         from isaaclab_arena.assets.object_type import ObjectType
-        from isaaclab_arena.embodiments.sharpa_panda import configure_sharpa_panda_right_arm_env
+        from isaaclab_arena.embodiments.sharpa_panda import configure_sharpa_right_arm_env
         from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
         from isaaclab_arena.scene.scene import Scene
         from isaaclab_arena.tasks.single_arm_lift_tray_task import SingleArmLiftTrayTask
@@ -196,5 +195,5 @@ class PandaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[PandaOneArmLiftTray
             scene=Scene(assets=[table, obj0, obj1, pot, ground, light]),
             task=task,
             teleop_device=teleop_device,
-            env_cfg_callback=configure_sharpa_panda_right_arm_env,
+            env_cfg_callback=configure_sharpa_right_arm_env,
         )

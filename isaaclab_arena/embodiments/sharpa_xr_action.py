@@ -91,13 +91,15 @@ class SharpaXrAction(ActionTerm):
         super().__init__(cfg, env)
         if not self._asset.is_fixed_base:
             raise ValueError(f"XR IK requires {cfg.asset_name} to be fixed to the pedestal.")
-        self._arm_ids, _ = self._asset.find_joints(cfg.arm_joints, preserve_order=True)
+        self._arm_ids, arm_names = self._asset.find_joints(cfg.arm_joints, preserve_order=True)
         self._finger_ids, finger_names = self._asset.find_joints(cfg.finger_joints, preserve_order=True)
         body_ids, _ = self._asset.find_bodies(cfg.palm_body)
         side = cfg.asset_name.removesuffix("_arm")
         expected_fingers = SHARPA_LAYOUT.robot_joint_names((), (side,))
-        if len(self._arm_ids) != 7 or list(finger_names) != expected_fingers:
-            raise ValueError(f"Expected 7 arm joints and the 22 Sharpa axes in packet order on {cfg.asset_name}.")
+        if not arm_names or list(arm_names) != list(cfg.arm_joints) or set(self._arm_ids) & set(self._finger_ids):
+            raise ValueError(f"Expected arm-only joints {cfg.arm_joints} on {cfg.asset_name}; got {arm_names}.")
+        if list(finger_names) != expected_fingers:
+            raise ValueError(f"Expected the 22 Sharpa axes in packet order on {cfg.asset_name}.")
         if len(body_ids) != 1 or body_ids[0] == 0:
             raise ValueError(f"Expected one non-root palm link {cfg.palm_body!r} on {cfg.asset_name}.")
         self._palm_id = body_ids[0]
@@ -162,7 +164,8 @@ class SharpaXrAction(ActionTerm):
         p_W_P = data.body_link_pos_w.torch[:, self._palm_id]
         q_W_P = data.body_link_quat_w.torch[:, self._palm_id]
         initialize = ~self._initialized
-        self._target[initialize] = data.default_joint_pos.torch[:, self._joint_ids][initialize]
+        # A replay reset can restore an articulation already posed at the first palm target.
+        self._target[initialize] = data.joint_pos.torch[:, self._joint_ids][initialize]
         self._initialized[:] = True
 
         wrist = actions[:, :7]

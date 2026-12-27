@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import MISSING
 from pathlib import Path
 
 import isaaclab.envs.mdp as mdp
@@ -22,7 +23,7 @@ from isaaclab_physx.sim.schemas import PhysxArticulationCfg
 from isaaclab_arena.embodiments.common.arm_mode import ArmMode
 from isaaclab_arena.embodiments.embodiment_base import EmbodimentBase
 from isaaclab_arena.utils.physics_backend import PhysicsBackend
-from isaaclab_arena.utils.sharpa_schema import PANDA_ARM_JOINT_NAMES, SHARPA_LAYOUT
+from isaaclab_arena.utils.sharpa_schema import SHARPA_LAYOUT
 
 STAND_HEIGHT = 1.00
 _ARM_SCALE = 1.0
@@ -35,40 +36,28 @@ def _hand_joints(side: str) -> list[str]:
     return SHARPA_LAYOUT.robot_joint_names((), (side,))
 
 
-def _ensure_panda_arm_drives(arm) -> None:
-    """Author angular drives on imported Panda axes before PhysX builds its articulation."""
+@clone
+def _spawn_arm(prim_path: str, cfg: _SharpaArmUsdFileCfg, translation=None, orientation=None, **kwargs):
+    """Validate the hand and configure missing arm drives before cloning the articulation."""
     from pxr import Usd, UsdPhysics
 
-    for prim in Usd.PrimRange(arm):
-        if prim.GetName() not in PANDA_ARM_JOINT_NAMES or not prim.IsA(UsdPhysics.RevoluteJoint):
-            continue
+    arm = sim_utils.spawn_from_usd(prim_path, cfg, translation=translation, orientation=orientation, **kwargs)
+    palm = arm.GetChild(f"{cfg.side}_hand_C_MC")
+    assert palm and palm.HasAPI(UsdPhysics.RigidBodyAPI), (
+        f"Expected a Sharpa palm rigid body at {prim_path}/{cfg.side}_hand_C_MC in {cfg.usd_path!r}"
+    )
+    joints = {prim.GetName(): prim for prim in Usd.PrimRange(arm) if prim.IsA(UsdPhysics.RevoluteJoint)}
+    missing = set(cfg.arm_joint_names).union(_hand_joints(cfg.side)) - joints.keys()
+    assert not missing, f"Missing revolute joints in {cfg.usd_path!r}: {sorted(missing)}"
+    for name in cfg.arm_joint_names:
+        prim = joints[name]
         if prim.HasAPI(UsdPhysics.DriveAPI, "angular"):
             continue
-        # The imported arm joints lack DriveAPI, unlike the Sharpa finger joints.
-        # Author nonzero gains in USD's per-degree units; Arena configures the
-        # final gains and limits through the implicit actuator at runtime.
+        # Initial USD gains use per-degree units; the implicit actuator supplies the runtime gains.
         drive = UsdPhysics.DriveAPI.Apply(prim, "angular")
         drive.CreateTypeAttr("force")
         drive.CreateStiffnessAttr(math.radians(_ARM_STIFFNESS))
         drive.CreateDampingAttr(math.radians(_ARM_DAMPING))
-
-
-@clone
-def _spawn_arm(prim_path: str, cfg: sim_utils.UsdFileCfg, translation=None, orientation=None, **kwargs):
-    """Configure the arm drives and hand material before cloning the articulation."""
-    from pxr import Usd, UsdPhysics
-
-    arm = sim_utils.spawn_from_usd(prim_path, cfg, translation=translation, orientation=orientation, **kwargs)
-    _ensure_panda_arm_drives(arm)
-    palm = next(
-        (
-            prim
-            for prim in Usd.PrimRange(arm)
-            if prim.GetName().endswith("_hand_C_MC") and prim.HasAPI(UsdPhysics.RigidBodyAPI)
-        ),
-        None,
-    )
-    assert palm is not None, f"Missing Sharpa palm rigid body under {prim_path}"
     stage = arm.GetStage()
     material_path = f"{prim_path}/HandGripMaterial"
     material = sim_utils.RigidBodyMaterialCfg(
@@ -88,6 +77,12 @@ def _spawn_arm(prim_path: str, cfg: sim_utils.UsdFileCfg, translation=None, orie
     return arm
 
 
+@configclass
+class _SharpaArmUsdFileCfg(sim_utils.UsdFileCfg):
+    side: str = MISSING
+    arm_joint_names: tuple[str, ...] = MISSING
+
+
 def _make_arm(
     side: str,
     *,
@@ -96,22 +91,25 @@ def _make_arm(
     home_deg: tuple[float, ...],
     base_yaw_deg: float,
     stand_y: float,
-    effort_limits: dict[str, float],
-    velocity_limits: float | dict[str, float],
+    effort_limits: float | dict[str, float] | None,
+    velocity_limits: float | dict[str, float] | None,
+    mount_xyz: tuple[float, float, float] | None = None,
 ) -> ArticulationCfg:
     arm_home = dict(zip(arm_joints, map(math.radians, home_deg), strict=True))
     half_yaw = math.radians(base_yaw_deg) / 2
     return ArticulationCfg(
         prim_path=f"{{ENV_REGEX_NS}}/{side.title()}Arm",
-        spawn=sim_utils.UsdFileCfg(
+        spawn=_SharpaArmUsdFileCfg(
             func=_spawn_arm,
             usd_path=str(usd_path),
+            side=side,
+            arm_joint_names=arm_joints,
             scale=(_ARM_SCALE,) * 3,
             fix_root_link=True,
             articulation_props=[PhysxArticulationCfg(enabled_self_collisions=False)],
         ),
         init_state=ArticulationCfg.InitialStateCfg(
-            pos=(_MOUNT_X[side], stand_y, STAND_HEIGHT),
+            pos=mount_xyz if mount_xyz is not None else (_MOUNT_X[side], stand_y, STAND_HEIGHT),
             rot=(0.0, 0.0, math.sin(half_yaw), math.cos(half_yaw)),  # XYZW
             joint_pos=arm_home | dict.fromkeys(_hand_joints(side), 0.0),
             joint_vel={".*": 0.0},
@@ -140,12 +138,12 @@ class SharpaJointPositionAction(JointPositionAction):
 
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
-        # Joint actions list the seven arm joints before the tracked fingers.
-        self._arm_ids = self._joint_ids[: 7]
+        # Joint commands place the configured arm axes before the fixed Sharpa finger block.
+        self._arm_ids = self._joint_ids[: cfg.arm_joint_count]
         self._arm_columns = torch.tensor(self._arm_ids, dtype=torch.long, device=self.device)
         self._gravity = self.processed_actions.new_zeros((self.num_envs, len(self._arm_ids)))
         arm_limits = self._asset.data.soft_joint_pos_limits.torch[:, self._arm_ids]
-        finger_ids = self._joint_ids[len(self._arm_ids) :]
+        finger_ids = self._joint_ids[cfg.arm_joint_count :]
         finger_limits = self._asset.data.joint_pos_limits.torch[:, finger_ids]
         self._target_limits = torch.cat((arm_limits, finger_limits), dim=1)
 
@@ -164,11 +162,13 @@ class SharpaJointPositionAction(JointPositionAction):
 @configclass
 class SharpaJointPositionActionCfg(mdp.JointPositionActionCfg):
     class_type: type = SharpaJointPositionAction
+    arm_joint_count: int = MISSING
 
 
 def _joint_action(side: str, arm_joints: tuple[str, ...]) -> SharpaJointPositionActionCfg:
     return SharpaJointPositionActionCfg(
         asset_name=f"{side}_arm",
+        arm_joint_count=len(arm_joints),
         joint_names=[*arm_joints, *_hand_joints(side)],
         preserve_order=True,
         scale=1.0,

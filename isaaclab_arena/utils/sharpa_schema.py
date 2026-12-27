@@ -33,9 +33,28 @@ TRACKED_FINGER_JOINT_SUFFIXES = (
 )
 SIDES = ("left", "right")
 PANDA_ARM_JOINT_NAMES = tuple(f"panda_joint{i}" for i in range(1, 8))
+AUBO_I5_ARM_JOINT_NAMES = (
+    "shoulder_joint",
+    "upperArm_joint",
+    "foreArm_joint",
+    "wrist1_joint",
+    "wrist2_joint",
+    "wrist3_joint",
+)
+RIGHT_ARM_JOINT_NAMES_BY_EMBODIMENT = {
+    "sharpa_panda_right_arm": PANDA_ARM_JOINT_NAMES,
+    "sharpa_aubo_i5_right_arm": AUBO_I5_ARM_JOINT_NAMES,
+}
 JOINT_ACTION_TERMS = ("left_joint_pos", "right_joint_pos")
 POSE_DIM = 7
 WRIST_VALID = POSE_DIM
+
+
+def validate_right_sharpa_embodiment(embodiment: str) -> None:
+    """Check that a task's embodiment implements the single right Sharpa interface."""
+    if embodiment not in RIGHT_ARM_JOINT_NAMES_BY_EMBODIMENT:
+        supported = ", ".join(RIGHT_ARM_JOINT_NAMES_BY_EMBODIMENT)
+        raise ValueError(f"Expected a right Sharpa embodiment ({supported}); got {embodiment!r}.")
 
 
 @dataclass(frozen=True)
@@ -108,8 +127,19 @@ CAMERA_VIDEO_KEYS = {
 LANGUAGE_KEY = "annotation.human.action.task_description"
 
 RIGHT_ARM_SIDES = ("right",)
-RIGHT_ARM_JOINT_FEATURE_GROUPS = {key: width for key, width in JOINT_FEATURE_GROUPS.items() if key.startswith("right_")}
 RIGHT_ARM_CAMERA_VIDEO_KEYS = {name: key for name, key in CAMERA_VIDEO_KEYS.items() if name != "left_wrist_cam"}
+
+
+def right_arm_joint_feature_groups(embodiment: str) -> dict[str, int]:
+    """Return arm and hand widths in the order used by single-arm joint policies."""
+    validate_right_sharpa_embodiment(embodiment)
+    return {
+        "right_arm_joints": len(RIGHT_ARM_JOINT_NAMES_BY_EMBODIMENT[embodiment]),
+        "right_hand_joints": len(SHARPA_LAYOUT.hand_joint_suffixes),
+    }
+
+
+RIGHT_ARM_JOINT_FEATURE_GROUPS = right_arm_joint_feature_groups("sharpa_panda_right_arm")
 
 
 def feature_names() -> list[str]:

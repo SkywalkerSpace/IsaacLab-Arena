@@ -270,6 +270,13 @@ def main():  # noqa: C901
     )
     parser.add_argument("--validate_success_rate", action="store_true", help="Evaluate task success after replay.")
     parser.add_argument(
+        "--retarget_sharpa_arm",
+        action="store_true",
+        help="Drive the target right Sharpa arm from absolute palm commands instead of restoring source robot joints.",
+    )
+    parser.add_argument("--retarget_warmup_steps", type=int, default=100, help="Unrecorded start-pose IK steps.")
+    parser.add_argument("--retarget_pose_only", action="store_true", help="Omit RGB in retargeted Mimic seeds.")
+    parser.add_argument(
         "--reset_sim_buffer_each_episode",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -278,6 +285,10 @@ def main():  # noqa: C901
     parser.add_argument("--external_callback", default=None, help="Fully qualified environment registration callback.")
     AppLauncher.add_app_launcher_args(parser)
     args_cli, hydra_args = setup_preset_cli(parser)
+    if args_cli.retarget_warmup_steps < 0:
+        parser.error("--retarget_warmup_steps must be nonnegative")
+    if args_cli.retarget_pose_only and (not args_cli.retarget_sharpa_arm or args_cli.camera_names):
+        parser.error("--retarget_pose_only requires --retarget_sharpa_arm without --camera_names")
     input_path = Path(args_cli.dataset_file).expanduser().resolve()
     output_path = (
         Path(args_cli.output_file).expanduser().resolve()
@@ -289,7 +300,7 @@ def main():  # noqa: C901
     if output_path == input_path or output_path.exists():
         parser.error(f"Output must be a new file, different from the input: {output_path}")
 
-    app_launcher = AppLauncher(args_cli, enable_cameras=True)
+    app_launcher = AppLauncher(args_cli, enable_cameras=not args_cli.retarget_pose_only)
     simulation_app = app_launcher.app
     try:
         import sys
@@ -299,7 +310,15 @@ def main():  # noqa: C901
 
         from isaaclab.devices import Se3Keyboard, Se3KeyboardCfg
         from isaaclab.sensors import Camera, TiledCamera
-        from isaaclab.utils.datasets import HDF5DatasetFileHandler
+        from isaaclab.utils.datasets import EpisodeData, HDF5DatasetFileHandler
+
+        from isaaclab_arena.environments.sharpa_arm_retarget import (
+            POSE_ACTION,
+            read_commands,
+            reset_retargeted_episode,
+            right_sharpa_embodiment,
+            validate_source,
+        )
 
         import isaaclab_tasks  # noqa: F401
         from isaaclab_tasks.utils import resolve_task_config
@@ -329,9 +348,18 @@ def main():  # noqa: C901
             env_cfg.sim.render_interval = env_cfg.decimation
             env_cfg.num_rerenders_on_reset = max(1, env_cfg.num_rerenders_on_reset)
             env_cfg.observations.policy.concatenate_terms = False
-            success_term = getattr(env_cfg.terminations, "success", None) if args_cli.validate_success_rate else None
-            if args_cli.validate_success_rate and success_term is None:
+            embodiment = right_sharpa_embodiment(env_cfg.actions)
+            retarget = args_cli.retarget_sharpa_arm
+            validate_success = args_cli.validate_success_rate or retarget
+            success_term = getattr(env_cfg.terminations, "success", None) if validate_success else None
+            if validate_success and success_term is None:
                 raise ValueError("The task has no success termination term to validate.")
+            input_file = None
+            if retarget:
+                if embodiment is None:
+                    raise ValueError("Retargeting requires a supported right Sharpa embodiment and --control_mode pose.")
+                input_file = stack.enter_context(h5py.File(input_path, "r"))
+                validate_source(input_file, task, env_cfg.sim.dt * env_cfg.decimation)
             env_cfg.recorders = {}
             env_cfg.terminations = {}
             env = gym.make(task, cfg=env_cfg).unwrapped
@@ -342,8 +370,10 @@ def main():  # noqa: C901
                 for name, sensor in env.scene.sensors.items()
                 if isinstance(sensor, (Camera, TiledCamera)) and {"rgb", "rgba"}.intersection(sensor.cfg.data_types)
             }
-            camera_names = args_cli.camera_names or list(available_cameras)
-            if not camera_names or any(name not in available_cameras for name in camera_names):
+            camera_names = [] if args_cli.retarget_pose_only else (args_cli.camera_names or list(available_cameras))
+            if (not camera_names and not args_cli.retarget_pose_only) or any(
+                name not in available_cameras for name in camera_names
+            ):
                 raise ValueError(
                     f"Select at least one configured RGB/RGBA camera. Available cameras: {list(available_cameras)}"
                 )
@@ -365,6 +395,12 @@ def main():  # noqa: C901
                 "camera_names": camera_names,
                 "camera_observation_names": _camera_observation_names(env, cameras),
             }
+            if embodiment is not None:
+                metadata["embodiment"] = embodiment
+            if retarget:
+                if env.action_manager.active_terms != [POSE_ACTION]:
+                    raise ValueError(f"Arm retargeting requires {POSE_ACTION} as the only action term.")
+                metadata["retarget_warmup_steps"] = args_cli.retarget_warmup_steps
             writer = ReplayDatasetWriter(str(output_path), task.split(":")[-1], env.step_dt, metadata)
             stack.callback(writer.close)
             paused = False
@@ -395,8 +431,16 @@ def main():  # noqa: C901
                         break
                     name = episode_names[index]
                     try:
-                        episode = source.load_episode(name, env.device)
-                        initial_state = episode.get_initial_state()
+                        if input_file is not None:
+                            source_demo = input_file["data"][name]
+                            episode = EpisodeData()
+                            commands = read_commands(source_demo["actions"])
+                            episode.data = {"actions": torch.as_tensor(commands, device=env.device)}
+                            episode.seed = source_demo.attrs.get("seed")
+                            initial_state = source_demo["initial_state"]
+                        else:
+                            episode = source.load_episode(name, env.device)
+                            initial_state = episode.get_initial_state()
                         first_action = episode.get_action(0)
                         if initial_state is None or first_action is None:
                             raise ValueError(f"Episode {name} must contain initial_state and at least one action.")
@@ -416,8 +460,16 @@ def main():  # noqa: C901
                         if args_cli.reset_sim_buffer_each_episode:
                             env.sim.reset()
                         seed = int(episode.seed) if episode.seed is not None else None
-                        env.reset_to(initial_state, env_ids=None, seed=seed, is_relative=True)
-                        writer.begin_episode(name, _snapshot(env.scene.get_state(is_relative=True), 0), seed)
+                        if retarget:
+                            reset_retargeted_episode(
+                                env, initial_state, first_action, seed, args_cli.retarget_warmup_steps, is_running
+                            )
+                        else:
+                            env.reset_to(initial_state, env_ids=None, seed=seed, is_relative=True)
+                        # Mimic reset_to expects a leading environment axis on each initial-state tensor.
+                        initial_env_index = None if retarget else 0
+                        target_state = _snapshot(env.scene.get_state(is_relative=True), initial_env_index)
+                        writer.begin_episode(name, target_state, seed)
                         print(f"Recording episode #{index}: {name}")
                         if not _record_episode(env, episode, writer, cameras, is_running):
                             break
@@ -436,6 +488,10 @@ def main():  # noqa: C901
             print(f"Skipped {skipped} episodes due to errors.")
             if success_term:
                 print(f"Successfully replayed: {successes}/{completed}")
+            if retarget and not successes:
+                raise RuntimeError("No retargeted episodes succeeded. Inspect arm tracking before running Mimic or training.")
+            if retarget and completed != len(indices):
+                raise RuntimeError("Retargeting was incomplete. The output contains only the completed episodes.")
     finally:
         simulation_app.close()
 

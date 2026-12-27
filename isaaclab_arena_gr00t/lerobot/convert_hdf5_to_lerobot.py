@@ -22,11 +22,12 @@ import pandas as pd
 
 from isaaclab_arena.utils.sharpa_schema import (
     JOINT_FEATURE_GROUPS,
-    RIGHT_ARM_JOINT_FEATURE_GROUPS,
+    RIGHT_ARM_JOINT_NAMES_BY_EMBODIMENT,
     RIGHT_ARM_SIDES,
     SHARPA_LAYOUT,
-    SIDES,
     feature_names,
+    joint_feature_names,
+    right_arm_joint_feature_groups,
 )
 from isaaclab_arena_gr00t.lerobot.config.dataset_config import Gr00tDatasetConfig
 from isaaclab_arena_gr00t.lerobot.sharpa_dataset import extract_sharpa_features, extract_sharpa_joint_features
@@ -42,10 +43,7 @@ from isaaclab_arena_gr00t.utils.joints_conversion import remap_sim_joints_to_pol
 from isaaclab_arena_gr00t.utils.robot_eef_pose import EefPose
 from isaaclab_arena_gr00t.utils.robot_joints import JointsAbsPosition
 
-_SHARPA_JOINT_GROUPS = {
-    "sharpa_joint": JOINT_FEATURE_GROUPS,
-    "sharpa_right_arm_joint": RIGHT_ARM_JOINT_FEATURE_GROUPS,
-}
+_SHARPA_JOINT_LAYOUTS = ("sharpa_joint", "sharpa_right_arm_joint")
 
 
 def _get_video_pairs(config: Gr00tDatasetConfig) -> list[tuple[str, str]]:
@@ -107,10 +105,15 @@ def generate_modality(config: Gr00tDatasetConfig, video_pairs: list[tuple[str, s
     if video_pairs is None:
         video_pairs = _get_video_pairs(config)
     modality = load_json(config.modality_template_path)
-    if config.feature_layout in _SHARPA_JOINT_GROUPS:
+    if config.feature_layout in _SHARPA_JOINT_LAYOUTS:
+        feature_groups = (
+            right_arm_joint_feature_groups(config.robot_type)
+            if config.feature_layout == "sharpa_right_arm_joint"
+            else JOINT_FEATURE_GROUPS
+        )
         expected_slices = {}
         index = 0
-        for name, width in _SHARPA_JOINT_GROUPS[config.feature_layout].items():
+        for name, width in feature_groups.items():
             expected_slices[name] = (index, index + width)
             index += width
         for group in ("state", "action"):
@@ -271,9 +274,11 @@ def get_feature_info(
     """
     if config.feature_layout == "sharpa_pose":
         feature_labels = feature_names()
-    elif config.feature_layout in _SHARPA_JOINT_GROUPS:
-        sides = RIGHT_ARM_SIDES if config.feature_layout == "sharpa_right_arm_joint" else SIDES
-        feature_labels = SHARPA_LAYOUT.joint_feature_names(sides=sides)
+    elif config.feature_layout == "sharpa_right_arm_joint":
+        arm_joint_names = RIGHT_ARM_JOINT_NAMES_BY_EMBODIMENT[config.robot_type]
+        feature_labels = joint_feature_names(arm_joint_names, sides=RIGHT_ARM_SIDES)
+    elif config.feature_layout == "sharpa_joint":
+        feature_labels = SHARPA_LAYOUT.joint_feature_names()
     else:
         policy_joints_config = load_robot_joints_config_from_yaml(config.policy_joints_config_path)
         feature_labels = [name for group in policy_joints_config.values() for name in group]
@@ -303,9 +308,12 @@ def get_feature_info(
 
 
 def _extract_aligned_sharpa_features(trajectory, config: Gr00tDatasetConfig) -> tuple[np.ndarray, np.ndarray]:
-    if config.feature_layout in _SHARPA_JOINT_GROUPS:
+    if config.feature_layout in _SHARPA_JOINT_LAYOUTS:
         return extract_sharpa_joint_features(
-            trajectory, config.action_name_sim, right_arm_only=config.feature_layout == "sharpa_right_arm_joint"
+            trajectory,
+            config.action_name_sim,
+            right_arm_only=config.feature_layout == "sharpa_right_arm_joint",
+            right_arm_embodiment=config.robot_type,
         )
     return extract_sharpa_features(trajectory, config.action_name_sim)
 
@@ -587,6 +595,16 @@ def convert_hdf5_to_lerobot(config: Gr00tDatasetConfig, *, skip_failed_episodes:
         return
 
     try:
+        if config.feature_layout == "sharpa_right_arm_joint":
+            replay_embodiment = json.loads(hdf5_data.attrs.get("metadata", "{}")).get("embodiment")
+            if replay_embodiment is None and config.robot_type == "sharpa_panda_right_arm":
+                # Existing Panda camera replays predate the embodiment metadata.
+                replay_embodiment = config.robot_type
+            if replay_embodiment != config.robot_type:
+                raise ValueError(
+                    f"Expected a replay recorded on {config.robot_type!r}, but HDF5 embodiment is "
+                    f"{replay_embodiment!r}. Replay on the target arm before converting."
+                )
         video_pairs = _resolve_video_pairs(config, hdf5_data, trajectory_ids)
         modality = generate_modality(config, video_pairs)
         if config.feature_layout != "joints":

@@ -109,6 +109,14 @@ class SharpaPandaRightArmOpenXRRetargeter(_SharpaOpenXRRetargeter):
 
 
 @register_retargeter
+class SharpaAuboI5RightArmOpenXRRetargeter(_SharpaOpenXRRetargeter):
+    """Retarget the right OpenXR hand for an AUBO i5 with Sharpa."""
+
+    embodiment = "sharpa_aubo_i5_right_arm"
+    sides = RIGHT_ARM_SIDES
+
+
+@register_retargeter
 class G1WbcPinkIsaacTeleopRetargeter(RetargetterBase):
     """Isaac Teleop pipeline builder for G1 WBC Pink (locomanipulation: wrist + TriHand + locomotion)."""
 
