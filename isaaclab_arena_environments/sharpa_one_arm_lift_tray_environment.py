@@ -26,7 +26,7 @@ _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "usd"
 _PICKUP_SPLIT_X_M = 0.10
 _PICKUP_MIN_GAP_M = 0.05
 # Shift the tabletop and reset layout together toward the base (-Y), keeping the pot supported.
-_LAYOUT_Y_SHIFT_M = -0.10
+_LAYOUT_Y_SHIFT_M = -0.15
 
 
 def _pickup_spawn_x_range(nominal_x: float, xy_radius_m: float) -> tuple[float, float]:
