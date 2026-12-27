@@ -20,6 +20,21 @@ if TYPE_CHECKING:
 
 
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "usd"
+_PICKUP_SPLIT_X_M = 0.10
+_PICKUP_MIN_GAP_M = 0.05
+
+
+def _pickup_spawn_x_range(nominal_x: float, xy_radius_m: float) -> tuple[float, float]:
+    """Keep the object's yaw-swept footprint on its side of the clearance strip."""
+    # Leave 0.1 mm of slack for rounding when local poses are written in world coordinates.
+    clearance_m = _PICKUP_MIN_GAP_M / 2 + 0.00005
+    low, high = nominal_x - 0.05, nominal_x + 0.05
+    if nominal_x < _PICKUP_SPLIT_X_M:
+        high = min(high, _PICKUP_SPLIT_X_M - clearance_m - xy_radius_m)
+    else:
+        low = max(low, _PICKUP_SPLIT_X_M + clearance_m + xy_radius_m)
+    assert low <= high, f"Pickup at x={nominal_x} m cannot fit with {_PICKUP_MIN_GAP_M} m of clearance"
+    return low, high
 
 
 @dataclass
@@ -78,11 +93,11 @@ class SharpaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaOneArmLiftTr
         from isaaclab_arena.assets.object_type import ObjectType
         from isaaclab_arena.embodiments.sharpa_panda import configure_sharpa_right_arm_env
         from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
+        from isaaclab_arena.environments.shared_tasks.object_layout import reset_object_pose
         from isaaclab_arena.scene.scene import Scene
         from isaaclab_arena.tasks.single_arm_lift_tray_task import SingleArmLiftTrayTask
         from isaaclab_arena.utils.pose import Pose
         from isaaclab_arena.utils.usd.helpers import compute_local_bounding_box_from_usd
-        from isaaclab_arena.environments.shared_tasks.object_layout import reset_object_pose
 
         table = Object(
             name="packing_table",
@@ -96,9 +111,7 @@ class SharpaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaOneArmLiftTr
             initial_pose=Pose(position_xyz=TABLE_CENTER_XYZ_M),
         )
 
-        def make_object(name, prim_name, path, xy, scale, yaw=0.0, is_pickup=False):
-            box = compute_local_bounding_box_from_usd(path, scale)
-            z = TABLE_SURFACE_Z_M - box.min_point[0, 2].item()
+        def make_object(name, prim_name, path, xyz, scale, yaw=0.0, is_pickup=False):
             asset = Object(
                 name=name,
                 prim_path=f"{{ENV_REGEX_NS}}/{prim_name}",
@@ -113,27 +126,39 @@ class SharpaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaOneArmLiftTr
                     ),
                 ),
                 initial_pose=Pose(
-                    position_xyz=(*xy, z), rotation_xyzw=(0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2))
+                    position_xyz=xyz, rotation_xyzw=(0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2))
                 ),
             )
             asset.disable_reset_pose()
             return asset
 
-        # Shift the dual-arm left slot toward the right arm so XY jitter stays inside its workspace.
-        obj0 = make_object("obj0", "Obj0", cfg.lift_tray_obj0_path, (0.05, 0.55), (1.0, 1.0, 1.0), is_pickup=True)
-        obj1 = make_object("obj1", "Obj1", cfg.lift_tray_obj1_path, (0.15, 0.55), (1.0, 1.0, 1.0), is_pickup=True)
-        pot = make_object("pot", "Pot", cfg.lift_tray_pot_path, (0.0, 0.30), (1.5, 1.5, 1.0), yaw=math.pi / 2)
+        def make_pickup(name, prim_name, path, nominal_x):
+            scale = (1.0, 1.0, 1.0)
+            box = compute_local_bounding_box_from_usd(path, scale)
+            # The farthest XY corner bounds the footprint about the root at any yaw.
+            max_abs_xy_O = box.min_point[0, :2].abs().maximum(box.max_point[0, :2].abs())
+            xy_radius_m = math.hypot(*max_abs_xy_O.tolist())
+            low, high = _pickup_spawn_x_range(nominal_x, xy_radius_m)
+            x = min(max(nominal_x, low), high)
+            z = TABLE_SURFACE_Z_M - box.min_point[0, 2].item()
+            asset = make_object(name, prim_name, path, (x, 0.55, z), scale, is_pickup=True)
+            return asset, (low - x, high - x)
 
-        def reset_object(name, yaw):
+        obj0, obj0_x_offsets = make_pickup("obj0", "Obj0", cfg.lift_tray_obj0_path, 0.05)
+        obj1, obj1_x_offsets = make_pickup("obj1", "Obj1", cfg.lift_tray_obj1_path, 0.15)
+        pot_scale = (1.5, 1.5, 1.0)
+        pot_box = compute_local_bounding_box_from_usd(cfg.lift_tray_pot_path, pot_scale)
+        pot_z = TABLE_SURFACE_Z_M - pot_box.min_point[0, 2].item()
+        pot = make_object("pot", "Pot", cfg.lift_tray_pot_path, (0.0, 0.30, pot_z), pot_scale, yaw=math.pi / 2)
+
+        def reset_object(name, yaw, x_offsets=(-0.05, 0.05)):
             return EventTermCfg(
                 func=reset_object_pose,
                 mode="reset",
                 params={
                     "asset_cfg": SceneEntityCfg(name),
                     "pose_range": (
-                        {"x": (-0.05, 0.05), "y": (0.0, 0.05), "yaw": (-yaw, yaw)}
-                        if cfg.randomize_object_poses
-                        else {}
+                        {"x": x_offsets, "y": (0.0, 0.05), "yaw": (-yaw, yaw)} if cfg.randomize_object_poses else {}
                     ),
                     "randomization_seed": cfg.randomization_seed,
                 },
@@ -142,8 +167,8 @@ class SharpaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaOneArmLiftTr
         @configclass
         class SingleArmLiftTrayEventsCfg:
             reset_all = EventTermCfg(func=mdp.reset_scene_to_default, mode="reset", params={"reset_joint_targets": True})
-            reset_obj1 = reset_object("obj1", math.pi / 2)
-            reset_obj0 = reset_object("obj0", math.pi / 2)
+            reset_obj1 = reset_object("obj1", math.pi / 2, obj1_x_offsets)
+            reset_obj0 = reset_object("obj0", math.pi / 2, obj0_x_offsets)
             reset_pot = reset_object("pot", math.pi / 9)
 
         ground = Object(
