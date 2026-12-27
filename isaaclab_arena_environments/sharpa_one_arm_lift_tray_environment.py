@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "usd"
+_PICKUP_SLOT_X_M = (0.05, 0.15)
 _PICKUP_SPLIT_X_M = 0.10
 _PICKUP_MIN_GAP_M = 0.05
 _PICKUP_Y_M = 0.50
@@ -46,12 +47,12 @@ def _pickup_spawn_x_range(nominal_x: float, xy_radius_m: float) -> tuple[float, 
 def _reset_pickup_pair(
     env: ManagerBasedRLEnv,
     env_ids: torch.Tensor | None,
-    obj0_x_offsets: tuple[float, float],
-    obj1_x_offsets: tuple[float, float],
+    obj0_slot_x_offsets: tuple[tuple[float, float], tuple[float, float]],
+    obj1_slot_x_offsets: tuple[tuple[float, float], tuple[float, float]],
     randomize_object_poses: bool,
     randomization_seed: int | None,
 ) -> None:
-    """Sample separate X ranges and randomly assign opposite Y bands per environment."""
+    """Independently randomize which object occupies each X slot and Y band."""
     import torch
     from isaaclab.managers import SceneEntityCfg
 
@@ -69,15 +70,24 @@ def _reset_pickup_pair(
         return
 
     rng = get_layout_rng(env, randomization_seed)
-    obj0_near = torch.rand(len(env_ids), device=env.device, generator=rng) < 0.5
     near_y_offsets = (-0.015, 0.005)
     far_y_offsets = (0.03, 0.05)
     yaw_range = (-math.pi / 2, math.pi / 2)
-    for ids, obj0_y, obj1_y in (
-        (env_ids[obj0_near], near_y_offsets, far_y_offsets),
-        (env_ids[~obj0_near], far_y_offsets, near_y_offsets),
-    ):
-        for asset_cfg, x_offsets, y_offsets in ((obj0, obj0_x_offsets, obj0_y), (obj1, obj1_x_offsets, obj1_y)):
+    layouts = (
+        (0, near_y_offsets, far_y_offsets),
+        (0, far_y_offsets, near_y_offsets),
+        (1, near_y_offsets, far_y_offsets),
+        (1, far_y_offsets, near_y_offsets),
+    )
+    layout_ids = torch.randint(len(layouts), (len(env_ids),), device=env.device, generator=rng)
+    for layout_id, (obj0_slot, obj0_y, obj1_y) in enumerate(layouts):
+        ids = env_ids[layout_ids == layout_id]
+        if len(ids) == 0:
+            continue
+        for asset_cfg, x_offsets, y_offsets in (
+            (obj0, obj0_slot_x_offsets[obj0_slot], obj0_y),
+            (obj1, obj1_slot_x_offsets[1 - obj0_slot], obj1_y),
+        ):
             reset_object_pose(env, ids, asset_cfg, {"x": x_offsets, "y": y_offsets, "yaw": yaw_range}, randomization_seed)
 
 
@@ -177,20 +187,22 @@ class SharpaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaOneArmLiftTr
             asset.disable_reset_pose()
             return asset
 
-        def make_pickup(name, prim_name, path, nominal_x):
+        def make_pickup(name, prim_name, path, default_slot):
             scale = (1.0, 1.0, 1.0)
             box = compute_local_bounding_box_from_usd(path, scale)
             # The farthest XY corner bounds the footprint about the root at any yaw.
             max_abs_xy_O = box.min_point[0, :2].abs().maximum(box.max_point[0, :2].abs())
             xy_radius_m = math.hypot(*max_abs_xy_O.tolist())
-            low, high = _pickup_spawn_x_range(nominal_x, xy_radius_m)
-            x = min(max(nominal_x, low), high)
+            slot_x_ranges = tuple(_pickup_spawn_x_range(slot_x, xy_radius_m) for slot_x in _PICKUP_SLOT_X_M)
+            low, high = slot_x_ranges[default_slot]
+            x = min(max(_PICKUP_SLOT_X_M[default_slot], low), high)
             z = TABLE_SURFACE_Z_M - box.min_point[0, 2].item()
             asset = make_object(name, prim_name, path, (x, _PICKUP_Y_M, z), scale, is_pickup=True)
-            return asset, (low - x, high - x)
+            slot_x_offsets = tuple((low - x, high - x) for low, high in slot_x_ranges)
+            return asset, slot_x_offsets
 
-        obj0, obj0_x_offsets = make_pickup("obj0", "Obj0", cfg.lift_tray_obj0_path, 0.05)
-        obj1, obj1_x_offsets = make_pickup("obj1", "Obj1", cfg.lift_tray_obj1_path, 0.15)
+        obj0, obj0_slot_x_offsets = make_pickup("obj0", "Obj0", cfg.lift_tray_obj0_path, default_slot=0)
+        obj1, obj1_slot_x_offsets = make_pickup("obj1", "Obj1", cfg.lift_tray_obj1_path, default_slot=1)
         pot_scale = (1.65, 1.65, 1.10)
         pot_box = compute_local_bounding_box_from_usd(cfg.lift_tray_pot_path, pot_scale)
         pot_z = TABLE_SURFACE_Z_M - pot_box.min_point[0, 2].item()
@@ -203,8 +215,8 @@ class SharpaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaOneArmLiftTr
                 func=_reset_pickup_pair,
                 mode="reset",
                 params={
-                    "obj0_x_offsets": obj0_x_offsets,
-                    "obj1_x_offsets": obj1_x_offsets,
+                    "obj0_slot_x_offsets": obj0_slot_x_offsets,
+                    "obj1_slot_x_offsets": obj1_slot_x_offsets,
                     "randomize_object_poses": cfg.randomize_object_poses,
                     "randomization_seed": cfg.randomization_seed,
                 },
