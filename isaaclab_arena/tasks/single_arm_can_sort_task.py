@@ -61,8 +61,9 @@ def _can_in_box(
     env: IsaacLabArenaManagerBasedRLEnv,
     can_color: str,
     box_color: str,
-    can_bottom: tuple[float, float, float],
+    can_center: tuple[float, float, float],
     can_radius: float,
+    can_half_height: float,
     box_bounds: tuple[tuple[float, float, float], tuple[float, float, float]],
     max_speed: float,
 ) -> torch.Tensor:
@@ -72,12 +73,17 @@ def _can_in_box(
     T_W_B = world.get_pose_w(box_name)
     t_W_C, q_W_C = T_W_C[:, :3], T_W_C[:, 3:]
     t_W_B, q_W_B = T_W_B[:, :3], T_W_B[:, 3:]
-    bottom_W = t_W_C + quat_apply(q_W_C, T_W_C.new_tensor(can_bottom).expand_as(t_W_C))
-    bottom_B = quat_apply_inverse(q_W_B, bottom_W - t_W_B)
-    lo_B, hi_B = bottom_B.new_tensor(box_bounds)
-    # Keep the can footprint inside the tray and its bottom below the rim, not hovering above it.
-    inside_xy = ((bottom_B[:, :2] > lo_B[:2] + can_radius) & (bottom_B[:, :2] < hi_B[:2] - can_radius)).all(dim=1)
-    bottom_z = bottom_B[:, 2]
+    center_W = t_W_C + quat_apply(q_W_C, T_W_C.new_tensor(can_center).expand_as(t_W_C))
+    center_B = quat_apply_inverse(q_W_B, center_W - t_W_B)
+    axis_W = quat_apply(q_W_C, T_W_C.new_tensor((0.0, 0.0, 1.0)).expand_as(t_W_C))
+    axis_B = quat_apply_inverse(q_W_B, axis_W)
+    # Project the cylinder's axis and circular cross-section onto each tray axis.
+    half_extent_B = can_half_height * axis_B.abs() + can_radius * (1.0 - axis_B.square()).clamp_min(0.0).sqrt()
+    can_lo_B, can_hi_B = center_B - half_extent_B, center_B + half_extent_B
+    lo_B, hi_B = center_B.new_tensor(box_bounds)
+    # Allow small contact penetrations when the cylinder rests against a tray wall.
+    inside_xy = ((can_lo_B[:, :2] >= lo_B[:2] - 0.002) & (can_hi_B[:, :2] <= hi_B[:2] + 0.002)).all(dim=1)
+    bottom_z = can_lo_B[:, 2]
     inside_z = (bottom_z >= lo_B[2] - 0.002) & (bottom_z < lo_B[2] + 0.012) & (bottom_z < hi_B[2])
     linear_speed = torch.linalg.vector_norm(world.get_root_linear_velocity_w(can_name), dim=1)
     angular_speed = torch.linalg.vector_norm(world.get_root_angular_velocity_w(can_name), dim=1)
@@ -132,7 +138,7 @@ class SingleArmCanSortMimicEnv(SharpaRightMimicEnv):
 
 
 class SingleArmCanSortTask(TaskBase):
-    """Sort the can from the tabletop holder into its matching tray with the right hand."""
+    """Sort the can from the tabletop into its matching tray with the right hand."""
 
     def __init__(
         self,
@@ -147,8 +153,8 @@ class SingleArmCanSortTask(TaskBase):
         super().__init__(
             episode_length_s=episode_length_s,
             task_description=(
-                "Use the right hand to lift the can from the tabletop holder and place it directly into the "
-                "tray of the same color. Leave the can on the floor in its holder."
+                "Use the right hand to lift the can from the tabletop and place it directly into the "
+                "tray of the same color. Leave the can on the floor where it started."
             ),
         )
         self.min_height_by_color = min_height_by_color
@@ -207,7 +213,7 @@ class SingleArmCanSortTask(TaskBase):
                 description=description,
             )
             for object_ref, signal, interpolation_steps, description in (
-                ("can", "right_lifted", 0, "Grasp the target can and lift it clear of its holder."),
+                ("can", "right_lifted", 0, "Grasp the target can and lift it clear of the tabletop."),
                 ("target_box", None, 3, "Place the can directly in the matching tray with the right hand."),
             )
         ]

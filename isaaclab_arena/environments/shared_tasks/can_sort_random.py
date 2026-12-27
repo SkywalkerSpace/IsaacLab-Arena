@@ -12,7 +12,7 @@ from pathlib import Path
 _ASSET_DIR = Path(__file__).resolve().parents[3] / "assets" / "usd"
 BOX_CLOCKWISE_90_ROTATION_XYZW = (0.0, 0.0, -math.sqrt(0.5), math.sqrt(0.5))
 BOX_SCALE = (0.5, 0.5, 0.5)
-CAN_SCALE = (0.6, 0.6, 1.0)
+CAN_SCALE = (0.8, 0.8, 1.0)
 CAN_HOLDER_PATH = str(_ASSET_DIR / "pouring_cup_holder.usd")
 CAN_HOLDER_HEIGHT = 0.05
 CAN_HOLDER_CLEARANCE = 0.005

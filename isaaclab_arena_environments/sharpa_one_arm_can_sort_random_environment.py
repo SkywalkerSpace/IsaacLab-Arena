@@ -39,6 +39,8 @@ _CAN_SLOTS_XYZ = ((0.065, 0.52, TABLE_SURFACE_Z_M), (0.195, 1.05, 0.0))
 _BOX_SLOTS_XY = ((-0.02, 0.29), (0.21, 0.29))
 _CAN_RESET_JITTER_XY_M = (0.10, 0.03)
 _BOX_RESET_JITTER_XY_M = (0.05, 0.015)
+# Keep the fixed pickup references for reset and Mimic even when the holders are disabled.
+_USE_CAN_HOLDERS = True
 
 
 @dataclass
@@ -167,9 +169,10 @@ class SharpaOneArmCanSortRandomEnvironment(ArenaEnvironmentFactory[SharpaOneArmC
         ):
             can_path = getattr(cfg, f"can_sort_{color}_can_path")
             can_lo, can_hi = bounds(can_path, CAN_SCALE)
-            can_bottom = ((can_lo[0] + can_hi[0]) / 2, (can_lo[1] + can_hi[1]) / 2, can_lo[2])
+            can_center = tuple((lo + hi) / 2 for lo, hi in zip(can_lo, can_hi, strict=True))
             can_radius = max(can_hi[0] - can_lo[0], can_hi[1] - can_lo[1]) / 2
-            can_geometry[color] = (can_bottom, can_radius)
+            can_half_height = (can_hi[2] - can_lo[2]) / 2
+            can_geometry[color] = (can_center, can_radius, can_half_height)
             can_z = support_z - can_lo[2]
             # Either color can occupy the tabletop target slot after reset.
             min_height_by_color[color] = TABLE_SURFACE_Z_M - can_lo[2] + CAN_GRASP_MIN_LIFT
@@ -205,8 +208,8 @@ class SharpaOneArmCanSortRandomEnvironment(ArenaEnvironmentFactory[SharpaOneArmC
             holder_scale = (scale_xy, scale_xy, CAN_HOLDER_HEIGHT / (base_holder_max[2] - base_holder_min[2]))
             holder_lo, holder_hi = bounds(CAN_HOLDER_PATH, holder_scale)
             holder_pos = (
-                can_x + can_bottom[0] - (holder_lo[0] + holder_hi[0]) / 2,
-                can_y + can_bottom[1] - (holder_lo[1] + holder_hi[1]) / 2,
+                can_x + can_center[0] - (holder_lo[0] + holder_hi[0]) / 2,
+                can_y + can_center[1] - (holder_lo[1] + holder_hi[1]) / 2,
                 support_z - holder_lo[2],
             )
             holder = make_prop(
@@ -216,7 +219,8 @@ class SharpaOneArmCanSortRandomEnvironment(ArenaEnvironmentFactory[SharpaOneArmC
                 holder_scale,
                 Pose(position_xyz=holder_pos),
                 rigid_props=sim_utils.RigidBodyPropertiesCfg(kinematic_enabled=True, disable_gravity=True),
-                collision_props=sim_utils.CollisionPropertiesCfg(collision_enabled=True, contact_offset=0.002),
+                visible=_USE_CAN_HOLDERS,
+                collision_props=sim_utils.CollisionPropertiesCfg(collision_enabled=_USE_CAN_HOLDERS, contact_offset=0.002),
                 physics_material=sim_utils.RigidBodyMaterialCfg(
                     static_friction=0.2, dynamic_friction=0.15, restitution=0.0, friction_combine_mode="min"
                 ),
