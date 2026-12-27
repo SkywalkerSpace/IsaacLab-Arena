@@ -8,13 +8,15 @@
 
 from __future__ import annotations
 
-from isaaclab_assets.robots.franka import FRANKA_PANDA_LEGACY_HIGH_PD_CFG
+from isaaclab_assets.robots import franka as franka_assets
 
 # ===========================================================================================
 # Franka Panda robot configuration optimized for assembly tasks (peg insert, gear mesh, etc.).
 # ===========================================================================================
 
-FRANKA_PANDA_ASSEMBLY_HIGH_PD_CFG = FRANKA_PANDA_LEGACY_HIGH_PD_CFG.copy()
+FRANKA_PANDA_ASSEMBLY_HIGH_PD_CFG = getattr(
+    franka_assets, "FRANKA_PANDA_LEGACY_HIGH_PD_CFG", franka_assets.FRANKA_PANDA_HIGH_PD_CFG
+).copy()
 
 # Enable contact sensors for assembly tasks
 FRANKA_PANDA_ASSEMBLY_HIGH_PD_CFG.spawn.activate_contact_sensors = True
