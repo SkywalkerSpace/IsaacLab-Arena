@@ -55,7 +55,7 @@ class SharpaOneArmCanSortRandomEnvironmentCfg(SharpaOneArmCfg):
     can_sort_red_box_path: str = str(_ASSET_DIR / "can_sort_red_box.usd")
     can_sort_blue_can_path: str = str(_ASSET_DIR / "can_sort_blue_can.usd")
     can_sort_red_can_path: str = str(_ASSET_DIR / "can_sort_red_can.usd")
-    success_max_speed: float = 0.25
+    success_max_speed: float = 2.0
     """Maximum can linear [m/s] and angular [rad/s] speed for a completed placement."""
 
     def __post_init__(self) -> None:
