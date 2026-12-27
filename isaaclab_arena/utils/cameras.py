@@ -138,20 +138,24 @@ def make_camera_observation_cfg(
             field_name = f"{name}_{dt}"
             params = {"sensor_cfg": SceneEntityCfg(name), "normalize": normalize}
             if is_rgb_like(dt):
-                image_func = mdp.image_rgb
+                image_func = getattr(mdp, "image_rgb", None)
                 params["data_type"] = dt
             elif is_depth_like(dt):
-                image_func = mdp.image_depth
+                image_func = getattr(mdp, "image_depth", None)
                 params["data_type"] = dt
             elif is_normals_like(dt):
-                image_func = mdp.image_normals
+                image_func = getattr(mdp, "image_normals", None)
             elif "segmentation" in dt:
-                image_func = mdp.image_segmentation
+                image_func = getattr(mdp, "image_segmentation", None)
                 params["data_type"] = dt
             elif dt == "motion_vectors":
                 image_func = camera_motion_vectors
             else:
                 raise ValueError(f"Unsupported camera data type: {dt!r}")
+            if image_func is None:
+                # Older Isaac Lab builds expose a single image term for all modalities.
+                image_func = mdp.image
+                params["data_type"] = dt
             term = ObsTerm(
                 func=image_func,
                 params=params,
