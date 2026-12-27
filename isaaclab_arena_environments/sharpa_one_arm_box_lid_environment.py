@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from isaaclab_arena.assets.register import register_environment
 from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentFactory
 from isaaclab_arena.environments.shared_tasks.sharpa_one_arm_cfg import SharpaOneArmCfg
+from isaaclab_arena.utils.sharpa_one_arm_geometry import TABLE_CENTER_XYZ_M, TABLE_SIZE_XYZ_M, TABLE_SURFACE_Z_M
 
 if TYPE_CHECKING:
     import torch
@@ -22,7 +23,6 @@ if TYPE_CHECKING:
 
 
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "usd"
-_TABLE_HEIGHT = 1.0
 _LID_SCALE = (0.72, 0.72, 0.72)
 _BOX_SCALE = (0.45, 0.45, 0.45)
 _LID_XY = (0.40, 0.42)
@@ -134,8 +134,8 @@ class SharpaOneArmBoxLidEnvironment(ArenaEnvironmentFactory[SharpaOneArmBoxLidEn
         )
         lid_bottom = lid_bounds.min_point[0, 2].item()
         # Start just above the tabletop so the lid can settle without initial penetration.
-        lid_z = _TABLE_HEIGHT - lid_bottom + 0.003
-        box_z = _TABLE_HEIGHT - box_bounds.min_point[0, 2].item()
+        lid_z = TABLE_SURFACE_Z_M - lid_bottom + 0.003
+        box_z = TABLE_SURFACE_Z_M - box_bounds.min_point[0, 2].item()
         rim_z = box_bounds.max_point[0, 2].item()
 
         table = Object(
@@ -143,11 +143,11 @@ class SharpaOneArmBoxLidEnvironment(ArenaEnvironmentFactory[SharpaOneArmBoxLidEn
             prim_path="{ENV_REGEX_NS}/PackingTable",
             object_type=ObjectType.BASE,
             spawner_cfg=sim_utils.CuboidCfg(
-                size=(2.0, 0.8, _TABLE_HEIGHT),
+                size=TABLE_SIZE_XYZ_M,
                 collision_props=sim_utils.CollisionPropertiesCfg(),
                 visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.42, 0.34, 0.27)),
             ),
-            initial_pose=Pose(position_xyz=(0.0, 0.55, _TABLE_HEIGHT / 2)),
+            initial_pose=Pose(position_xyz=TABLE_CENTER_XYZ_M),
         )
         lid = Object(
             name="lid",

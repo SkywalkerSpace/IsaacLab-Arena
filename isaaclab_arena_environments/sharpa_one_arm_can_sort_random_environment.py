@@ -24,6 +24,7 @@ from isaaclab_arena.environments.shared_tasks.can_sort_random import (
     CAN_SCALE,
 )
 from isaaclab_arena.environments.shared_tasks.object_layout import get_layout_rng
+from isaaclab_arena.utils.sharpa_one_arm_geometry import TABLE_CENTER_XYZ_M, TABLE_SIZE_XYZ_M, TABLE_SURFACE_Z_M
 
 if TYPE_CHECKING:
     import torch
@@ -33,9 +34,8 @@ if TYPE_CHECKING:
 
 
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "usd"
-_TABLE_HEIGHT = 1.0
-# Slot Z is the support surface height. The table's far edge is at y = 0.94.
-_CAN_SLOTS_XYZ = ((0.065, 0.52, _TABLE_HEIGHT), (0.195, 1.05, 0.0))
+# Slot Z is the support surface height (tabletop or floor).
+_CAN_SLOTS_XYZ = ((0.065, 0.52, TABLE_SURFACE_Z_M), (0.195, 1.05, 0.0))
 _BOX_SLOTS_XY = ((-0.02, 0.29), (0.21, 0.29))
 
 
@@ -121,11 +121,11 @@ class SharpaOneArmCanSortRandomEnvironment(ArenaEnvironmentFactory[SharpaOneArmC
             prim_path="{ENV_REGEX_NS}/PackingTable",
             object_type=ObjectType.BASE,
             spawner_cfg=sim_utils.CuboidCfg(
-                size=(2.0, 0.8, _TABLE_HEIGHT),
+                size=TABLE_SIZE_XYZ_M,
                 collision_props=sim_utils.CollisionPropertiesCfg(),
                 visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.42, 0.34, 0.27)),
             ),
-            initial_pose=Pose(position_xyz=(0.0, 0.55, _TABLE_HEIGHT / 2)),
+            initial_pose=Pose(position_xyz=TABLE_CENTER_XYZ_M),
         )
         ground = Object(
             name="ground",
@@ -169,7 +169,7 @@ class SharpaOneArmCanSortRandomEnvironment(ArenaEnvironmentFactory[SharpaOneArmC
             can_geometry[color] = (can_bottom, can_radius)
             can_z = support_z - can_lo[2]
             # Either color can occupy the tabletop target slot after reset.
-            min_height_by_color[color] = _TABLE_HEIGHT - can_lo[2] + CAN_GRASP_MIN_LIFT
+            min_height_by_color[color] = TABLE_SURFACE_Z_M - can_lo[2] + CAN_GRASP_MIN_LIFT
             can = make_prop(
                 f"{color}_can",
                 f"{color.title()}Can",
@@ -194,7 +194,7 @@ class SharpaOneArmCanSortRandomEnvironment(ArenaEnvironmentFactory[SharpaOneArmC
                 f"{color.title()}Box",
                 box_path,
                 BOX_SCALE,
-                Pose(position_xyz=(*box_xy, _TABLE_HEIGHT - box_lo[2]), rotation_xyzw=BOX_CLOCKWISE_90_ROTATION_XYZW),
+                Pose(position_xyz=(*box_xy, TABLE_SURFACE_Z_M - box_lo[2]), rotation_xyzw=BOX_CLOCKWISE_90_ROTATION_XYZW),
                 rigid_props=sim_utils.RigidBodyPropertiesCfg(),
             )
 

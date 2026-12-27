@@ -11,10 +11,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import isaaclab.sim as sim_utils
+import numpy as np
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.managers import ObservationGroupCfg, ObservationTermCfg, SceneEntityCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.utils import configclass
+from scipy.spatial.transform import Rotation
 
 from isaaclab_arena.assets.register import register_asset
 from isaaclab_arena.embodiments.common.arm_mode import ArmMode
@@ -30,6 +32,16 @@ from isaaclab_arena.embodiments.sharpa_dual_arm import (
 )
 from isaaclab_arena.utils.cameras import ArenaCameraCfg
 from isaaclab_arena.utils.physics_backend import PhysicsBackend
+from isaaclab_arena.utils.sharpa_one_arm_geometry import (
+    FRONT_FROM_HOME_PALM_XYZ_M,
+    FRONT_RPY_DEG,
+    HOME_PALM_RPY_DEG,
+    HOME_PALM_XYZ_M,
+    ROBOT_POV_FROM_HOME_PALM_XYZ_M,
+    ROBOT_POV_RPY_DEG,
+    WRIST_FROM_PALM_XYZ_M,
+    WRIST_RPY_DEG,
+)
 from isaaclab_arena.utils.sharpa_schema import (
     AUBO_I5_ARM_JOINT_NAMES,
     PANDA_ARM_JOINT_NAMES,
@@ -55,6 +67,8 @@ _AUBO_I5_EFFORT_LIMITS = dict(zip(AUBO_I5_ARM_JOINT_NAMES, (133.0, 133.0, 133.0,
 _AUBO_I5_VELOCITY_LIMITS = dict(
     zip(AUBO_I5_ARM_JOINT_NAMES, (2.5964, 2.5964, 2.5964, 3.1105, 3.1105, 3.1105), strict=True)
 )
+# Let the live XR target lead the measured joints without raising the simulated actuator limits.
+_AUBO_I5_XR_TARGET_SPEED_RAD_S = 16.0
 
 
 def _make_panda_arm(side: str) -> ArticulationCfg:
@@ -113,7 +127,14 @@ class SharpaRightArmJointActionsCfg:
 
 
 _RIGHT_PALM_PATH = "{ENV_REGEX_NS}/RightArm/right_hand_C_MC"
-_RIGHT_WRIST_TILT = math.radians(55.0) / 2
+
+
+def _home_relative_camera_position(t_P_C_in_E: tuple[float, ...]) -> tuple[float, ...]:
+    return tuple(p + offset for p, offset in zip(HOME_PALM_XYZ_M, t_P_C_in_E, strict=True))
+
+
+def _rpy_deg_to_xyzw(rpy_deg: tuple[float, ...]) -> tuple[float, ...]:
+    return tuple(Rotation.from_euler("xyz", rpy_deg, degrees=True).as_quat().tolist())
 
 
 @configclass
@@ -125,8 +146,8 @@ class SharpaRightArmCameraCfg(ArenaCameraCfg):
         data_types=["rgb"],
         spawn=sim_utils.PinholeCameraCfg(focal_length=18.15, clipping_range=(0.05, 5.0)),
         offset=CameraCfg.OffsetCfg(
-            pos=(0.0, 0.12, 1.65),
-            rot=(-0.39027839, 0.39027839, 0.58964632, 0.58964632),
+            pos=_home_relative_camera_position(ROBOT_POV_FROM_HOME_PALM_XYZ_M),
+            rot=_rpy_deg_to_xyzw(ROBOT_POV_RPY_DEG),
             convention="world",
         ),
     )
@@ -137,8 +158,8 @@ class SharpaRightArmCameraCfg(ArenaCameraCfg):
         data_types=["rgb"],
         spawn=sim_utils.PinholeCameraCfg(focal_length=18.15, clipping_range=(0.025, 2.0)),
         offset=CameraCfg.OffsetCfg(
-            pos=(0.20, 0.0, -0.060),
-            rot=(-math.sin(_RIGHT_WRIST_TILT), 0.0, math.cos(_RIGHT_WRIST_TILT), 0.0),
+            pos=WRIST_FROM_PALM_XYZ_M,
+            rot=_rpy_deg_to_xyzw(WRIST_RPY_DEG),
             convention="ros",
         ),
     )
@@ -149,8 +170,8 @@ class SharpaRightArmCameraCfg(ArenaCameraCfg):
         data_types=["rgb"],
         spawn=sim_utils.PinholeCameraCfg(focal_length=18.15, clipping_range=(0.05, 5.0)),
         offset=CameraCfg.OffsetCfg(
-            pos=(0.0, 1.20, 1.35),
-            rot=(0.0922959556, 0.0922959556, -0.7010573846, 0.7010573846),
+            pos=_home_relative_camera_position(FRONT_FROM_HOME_PALM_XYZ_M),
+            rot=_rpy_deg_to_xyzw(FRONT_RPY_DEG),
             convention="world",
         ),
     )
@@ -165,6 +186,7 @@ class SharpaRightArm(EmbodimentBase):
     workspace_min = (-0.12, 0.08, 1.02)
     workspace_max = (0.62, 0.60, 1.50)
     pose_arm_speed_rad_s: float | None = None
+    xr_arm_speed_rad_s: float | None = None
 
     def __init__(self, enable_cameras: bool = False, enable_openxr: bool = False, enable_pose_control: bool = False):
         super().__init__(enable_cameras=enable_cameras)
@@ -200,8 +222,11 @@ class SharpaRightArm(EmbodimentBase):
             )
 
         self.action_config = SharpaRightArmPoseActionsCfg()
-        if self.pose_arm_speed_rad_s is not None:
-            self.action_config.right_hand_tracking.arm_speed_rad_s = self.pose_arm_speed_rad_s
+        arm_speed_rad_s = self.pose_arm_speed_rad_s
+        if self.enable_openxr and self.xr_arm_speed_rad_s is not None:
+            arm_speed_rad_s = self.xr_arm_speed_rad_s
+        if arm_speed_rad_s is not None:
+            self.action_config.right_hand_tracking.arm_speed_rad_s = arm_speed_rad_s
         self.observation_config.policy.right_palm_pose = ObservationTermCfg(
             func=palm_pose,
             params={"asset_cfg": SceneEntityCfg("right_arm", body_names=["right_hand_C_MC"])},
@@ -220,7 +245,9 @@ class SharpaPandaRightArm(SharpaRightArm):
     arm_joint_names = PANDA_ARM_JOINT_NAMES
 
     def _make_scene_cfg(self) -> SharpaRightArmSceneCfg:
-        return SharpaRightArmSceneCfg(right_arm=_make_panda_arm("right"), stand=_make_stand(self.stand_y))
+        right_arm = _make_panda_arm("right")
+        _set_right_palm_home(right_arm, self.arm_joint_names)
+        return SharpaRightArmSceneCfg(right_arm=right_arm, stand=_make_stand(self.stand_y))
 
 
 @register_asset
@@ -230,6 +257,7 @@ class SharpaAuboI5RightArm(SharpaRightArm):
     registry_name = "sharpa_aubo_i5_right_arm"
     arm_joint_names = AUBO_I5_ARM_JOINT_NAMES
     pose_arm_speed_rad_s = min(_AUBO_I5_VELOCITY_LIMITS.values())
+    xr_arm_speed_rad_s = _AUBO_I5_XR_TARGET_SPEED_RAD_S
 
     def _make_scene_cfg(self) -> SharpaRightArmSceneCfg:
         path = Path(os.environ.get("AUBO_I5_SHARPA_USD", _AUBO_RIGHT_SHARPA_USD)).expanduser()
@@ -264,30 +292,27 @@ class SharpaAuboI5RightArm(SharpaRightArm):
             effort_limits=_AUBO_I5_EFFORT_LIMITS,
             velocity_limits=_AUBO_I5_VELOCITY_LIMITS,
         )
-        T_E_P = _match_panda_right_palm_home(right_arm, self.arm_joint_names)
         if any(
             not lo <= value <= hi
-            for lo, value, hi in zip(self.workspace_min, T_E_P[:3, 3], self.workspace_max, strict=True)
+            for lo, value, hi in zip(self.workspace_min, HOME_PALM_XYZ_M, self.workspace_max, strict=True)
         ):
             raise ValueError("The common Sharpa home palm position is outside the AUBO workspace.")
+        _set_right_palm_home(right_arm, self.arm_joint_names)
         return SharpaRightArmSceneCfg(right_arm=right_arm, stand=_make_stand(self.stand_y))
 
 
-def _match_panda_right_palm_home(arm: ArticulationCfg, joint_names: tuple[str, ...]):
-    """Set arm-only reset defaults for the existing Panda right palm pose."""
+def _set_right_palm_home(arm: ArticulationCfg, joint_names: tuple[str, ...]) -> None:
+    """Set only the arm joints to reach the shared palm reset pose."""
     from isaaclab_arena.embodiments.sharpa_home_ik import SharpaPalmKinematics
 
-    panda = _make_panda_arm("right")
-    panda_fk = SharpaPalmKinematics(
-        panda.spawn.usd_path, PANDA_ARM_JOINT_NAMES, panda.init_state.pos, panda.init_state.rot
-    )
-    T_E_P = panda_fk.palm_pose([panda.init_state.joint_pos[name] for name in PANDA_ARM_JOINT_NAMES])
+    T_E_P = np.eye(4)
+    T_E_P[:3, :3] = Rotation.from_euler("xyz", HOME_PALM_RPY_DEG, degrees=True).as_matrix()
+    T_E_P[:3, 3] = HOME_PALM_XYZ_M
     arm_kinematics = SharpaPalmKinematics(arm.spawn.usd_path, joint_names, arm.init_state.pos, arm.init_state.rot)
     seed_joint_pos = [arm.init_state.joint_pos[name] for name in joint_names]
     home = arm_kinematics.solve_home(T_E_P, seed_joint_pos)
     # Ordinary resets read these defaults; reset_to() can still restore a recorded state.
     arm.init_state.joint_pos.update(zip(joint_names, map(float, home), strict=True))
-    return T_E_P
 
 
 def _calibration_vector(calibration: dict, key: str, default: tuple[float, ...]) -> tuple[float, ...]:

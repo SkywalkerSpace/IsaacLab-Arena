@@ -18,12 +18,12 @@ from isaaclab_arena.environments.shared_tasks.pouring import (
     CUP_GRASP_MIN_LIFT,
     CUP_HOLDER_SCALE,
     CUP_SCALE,
-    TABLE_SURFACE_HEIGHT,
     pouring_collision_body,
     spawn_pouring_ball,
     spawn_pouring_object,
 )
 from isaaclab_arena.environments.shared_tasks.object_layout import get_layout_rng
+from isaaclab_arena.utils.sharpa_one_arm_geometry import TABLE_CENTER_XYZ_M, TABLE_SIZE_XYZ_M, TABLE_SURFACE_Z_M
 
 if TYPE_CHECKING:
     import torch
@@ -111,7 +111,7 @@ class SharpaOneArmPouringEnvironment(ArenaEnvironmentFactory[SharpaOneArmPouring
         for name, (x, y) in (("cup", _CUP_XY), ("cup_holder", _CUP_XY), ("bowl", _BOWL_XY), ("pad", _PAD_XY)):
             # Align the cup and holder cavity centers even for USDs with offset roots.
             cx, cy, _ = centers[name]
-            positions[name] = (x - cx, y - cy, TABLE_SURFACE_HEIGHT - bounds[name][0][2])
+            positions[name] = (x - cx, y - cy, TABLE_SURFACE_Z_M - bounds[name][0][2])
         ball_lo, ball_hi = bounds["ball"]
         ball_radius = max(hi - lo for lo, hi in zip(ball_lo, ball_hi, strict=True)) / 2.0
         cup_lo, cup_hi = bounds["cup"]
@@ -123,11 +123,11 @@ class SharpaOneArmPouringEnvironment(ArenaEnvironmentFactory[SharpaOneArmPouring
             prim_path="{ENV_REGEX_NS}/PackingTable",
             object_type=ObjectType.BASE,
             spawner_cfg=sim_utils.CuboidCfg(
-                size=(2.0, 0.8, TABLE_SURFACE_HEIGHT),
+                size=TABLE_SIZE_XYZ_M,
                 collision_props=sim_utils.CollisionPropertiesCfg(),
                 visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.42, 0.34, 0.27)),
             ),
-            initial_pose=Pose(position_xyz=(0.0, 0.55, TABLE_SURFACE_HEIGHT / 2)),
+            initial_pose=Pose(position_xyz=TABLE_CENTER_XYZ_M),
         )
         props = []
         for name, path in asset_paths.items():

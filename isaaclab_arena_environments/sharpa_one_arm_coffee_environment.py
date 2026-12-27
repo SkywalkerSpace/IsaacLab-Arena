@@ -13,13 +13,13 @@ from typing import TYPE_CHECKING
 from isaaclab_arena.assets.register import register_environment
 from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentFactory
 from isaaclab_arena.environments.shared_tasks.sharpa_one_arm_cfg import SharpaOneArmCfg
+from isaaclab_arena.utils.sharpa_one_arm_geometry import TABLE_CENTER_XYZ_M, TABLE_SIZE_XYZ_M, TABLE_SURFACE_Z_M
 
 if TYPE_CHECKING:
     from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
 
 
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "usd"
-_TABLE_HEIGHT = 1.0
 
 
 @dataclass
@@ -96,20 +96,20 @@ class SharpaOneArmCoffeeEnvironment(ArenaEnvironmentFactory[SharpaOneArmCoffeeEn
         pod_bounds = compute_local_bounding_box_from_usd(cfg.coffee_pod_path, COFFEE_OBJECT_SCALE)
         pod_lo, pod_hi = pod_bounds.min_point[0].tolist(), pod_bounds.max_point[0].tolist()
         pod_bottom = ((pod_lo[0] + pod_hi[0]) / 2, (pod_lo[1] + pod_hi[1]) / 2, pod_lo[2])
-        pod_z = _TABLE_HEIGHT - pod_bottom[2]
+        pod_z = TABLE_SURFACE_Z_M - pod_bottom[2]
         machine_bounds = compute_local_bounding_box_from_usd(cfg.coffee_machine_path, COFFEE_OBJECT_SCALE)
-        machine_z = _TABLE_HEIGHT - machine_bounds.min_point[0, 2].item()
+        machine_z = TABLE_SURFACE_Z_M - machine_bounds.min_point[0, 2].item()
 
         table = Object(
             name="packing_table",
             prim_path="{ENV_REGEX_NS}/PackingTable",
             object_type=ObjectType.BASE,
             spawner_cfg=sim_utils.CuboidCfg(
-                size=(2.0, 0.8, _TABLE_HEIGHT),
+                size=TABLE_SIZE_XYZ_M,
                 collision_props=sim_utils.CollisionPropertiesCfg(),
                 visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.42, 0.34, 0.27)),
             ),
-            initial_pose=Pose(position_xyz=(0.0, 0.55, _TABLE_HEIGHT / 2)),
+            initial_pose=Pose(position_xyz=TABLE_CENTER_XYZ_M),
         )
         pod = Object(
             name="coffee_pod",

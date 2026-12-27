@@ -13,13 +13,13 @@ from typing import TYPE_CHECKING
 from isaaclab_arena.assets.register import register_environment
 from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentFactory
 from isaaclab_arena.environments.shared_tasks.sharpa_one_arm_cfg import SharpaOneArmCfg
+from isaaclab_arena.utils.sharpa_one_arm_geometry import TABLE_CENTER_XYZ_M, TABLE_SIZE_XYZ_M, TABLE_SURFACE_Z_M
 
 if TYPE_CHECKING:
     from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
 
 
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "usd"
-_TABLE_HEIGHT = 1.0
 
 
 @dataclass
@@ -79,14 +79,14 @@ class SharpaOneArmDrawerCleanupEnvironment(ArenaEnvironmentFactory[SharpaOneArmD
             prim_path="{ENV_REGEX_NS}/PackingTable",
             object_type=ObjectType.BASE,
             spawner_cfg=sim_utils.CuboidCfg(
-                size=(2.0, 0.8, _TABLE_HEIGHT),
+                size=TABLE_SIZE_XYZ_M,
                 collision_props=sim_utils.CollisionPropertiesCfg(),
                 visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.42, 0.34, 0.27)),
             ),
-            initial_pose=Pose(position_xyz=(0.0, 0.55, _TABLE_HEIGHT / 2)),
+            initial_pose=Pose(position_xyz=TABLE_CENTER_XYZ_M),
         )
         mug_bounds = compute_local_bounding_box_from_usd(cfg.drawer_mug_path, MUG_SCALE)
-        mug_z = _TABLE_HEIGHT - mug_bounds.min_point[0, 2].item()
+        mug_z = TABLE_SURFACE_Z_M - mug_bounds.min_point[0, 2].item()
         mug = Object(
             name="mug",
             prim_path="{ENV_REGEX_NS}/Mug",
@@ -104,7 +104,7 @@ class SharpaOneArmDrawerCleanupEnvironment(ArenaEnvironmentFactory[SharpaOneArmD
             initial_pose=Pose(position_xyz=(0.375, 0.35, mug_z)),
         )
         cabinet_bounds = compute_local_bounding_box_from_usd(cfg.drawer_cabinet_path, DRAWER_SCALE)
-        cabinet_z = _TABLE_HEIGHT - cabinet_bounds.min_point[0, 2].item()
+        cabinet_z = TABLE_SURFACE_Z_M - cabinet_bounds.min_point[0, 2].item()
         drawer = Object(
             name="drawer",
             prim_path="{ENV_REGEX_NS}/Drawer",

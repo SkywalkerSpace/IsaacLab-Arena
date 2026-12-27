@@ -20,6 +20,7 @@ usage() {
     'Tasks (prefix sharpa_one_arm_): lift_tray (default), box_lid, can_sort_random,' \
     '        coffee, drawer_cleanup, pouring. TASK_NAME and LANGUAGE_INSTRUCTION can override defaults.' \
     'Panda is the default. Aubo i5 uses the repository right Sharpa USD unless AUBO_I5_SHARPA_USD is set.' \
+    'Aubo i5 record uses a faster live XR target rate; pose replay keeps its original rate.' \
     'Use the same task and arm for all stages. For cross-arm demos, also pass' \
     '  --source_sharpa_arm panda|aubo_i5 to each stage, and run retarget after record.' \
     'For lift_tray, record demos by placing obj1 first and then obj0.' \
