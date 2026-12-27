@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from isaaclab_arena.assets.register import register_environment
-from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentCfg, ArenaEnvironmentFactory
-from isaaclab_arena.utils.sharpa_schema import validate_right_sharpa_embodiment
+from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentFactory
+from isaaclab_arena.environments.shared_tasks.sharpa_one_arm_cfg import SharpaOneArmCfg
 
 if TYPE_CHECKING:
     import torch
@@ -80,24 +80,16 @@ def _reset_box_and_lid(
 
 
 @dataclass
-class PandaOneArmBoxLidEnvironmentCfg(ArenaEnvironmentCfg):
-    """Configure the Panda right-arm box lid placement task."""
+class SharpaOneArmBoxLidEnvironmentCfg(SharpaOneArmCfg):
+    """Configure the Sharpa right-hand box lid placement task."""
 
-    embodiment: str = "sharpa_panda_right_arm"
-    teleop_device: str | None = None
-    control_mode: str = "joint"
-    """Use 'pose' for recording, replay and Mimic, and 'joint' for joint-target rollout."""
     episode_length_s: float = 15.0
     randomize_object_poses: bool = True
     """Randomly swap XY slots and perturb both object poses at reset."""
     randomization_seed: int | None = 42
 
     def __post_init__(self) -> None:
-        validate_right_sharpa_embodiment(self.embodiment)
-        if self.teleop_device not in (None, "openxr"):
-            raise ValueError("Panda one-arm box lid supports only 'openxr' for teleoperation.")
-        if self.control_mode not in ("joint", "pose"):
-            raise ValueError("Panda one-arm box lid control_mode must be 'joint' or 'pose'.")
+        super().__post_init__()
         assert math.isfinite(self.episode_length_s) and self.episode_length_s > 0, "episode_length_s must be positive"
         assert self.randomization_seed is None or (
             isinstance(self.randomization_seed, int) and 0 <= self.randomization_seed < 2**63
@@ -105,13 +97,13 @@ class PandaOneArmBoxLidEnvironmentCfg(ArenaEnvironmentCfg):
 
 
 @register_environment
-class PandaOneArmBoxLidEnvironment(ArenaEnvironmentFactory[PandaOneArmBoxLidEnvironmentCfg]):
+class SharpaOneArmBoxLidEnvironment(ArenaEnvironmentFactory[SharpaOneArmBoxLidEnvironmentCfg]):
     """Pick up the handled lid with the right hand and seat it on the box."""
 
-    name = "panda_one_arm_box_lid"
-    _legacy_argparse_cfg_type = PandaOneArmBoxLidEnvironmentCfg
+    name = "sharpa_one_arm_box_lid"
+    _legacy_argparse_cfg_type = SharpaOneArmBoxLidEnvironmentCfg
 
-    def build(self, cfg: PandaOneArmBoxLidEnvironmentCfg) -> IsaacLabArenaEnvironment:
+    def build(self, cfg: SharpaOneArmBoxLidEnvironmentCfg) -> IsaacLabArenaEnvironment:
         import isaaclab.envs.mdp as mdp
         import isaaclab.sim as sim_utils
         from isaaclab.managers import EventTermCfg
@@ -210,7 +202,7 @@ class PandaOneArmBoxLidEnvironment(ArenaEnvironmentFactory[PandaOneArmBoxLidEnvi
 
         enable_openxr = cfg.teleop_device == "openxr"
         enable_pose_control = cfg.control_mode == "pose" or enable_openxr
-        embodiment = self.asset_registry.get_asset_by_name(cfg.embodiment)(
+        embodiment = self.asset_registry.get_asset_by_name(cfg.arm_embodiment)(
             enable_cameras=cfg.enable_cameras, enable_openxr=enable_openxr, enable_pose_control=enable_pose_control
         )
         task = SingleArmBoxLidTask(

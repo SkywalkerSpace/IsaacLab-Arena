@@ -1,12 +1,12 @@
 # Panda can-sort：GR00T N1.6 RL post-training
 
-这个目录通过 `RLINF_EXT_MODULE` 接入 IsaacLab 的 `play/train --rl_library rlinf`，复用 Arena 的 `panda_one_arm_can_sort_random`。不用修改 IsaacLab、RLinf 或 Arena 的核心源码。
+这个目录通过 `RLINF_EXT_MODULE` 接入 IsaacLab 的 `play/train --rl_library rlinf`，复用 Arena 的 `sharpa_one_arm_can_sort_random`。不用修改 IsaacLab、RLinf 或 Arena 的核心源码。
 
 ## 环境和 checkpoint
 
 - 使用 Linux、支持 BF16 的 NVIDIA GPU、能运行带 RTX 相机的 IsaacLab/Isaac Sim 6.0，以及 IsaacLab 对应的 Python 3.12 环境。默认驱动、仿真、actor 和 rollout 同机运行，三个 worker 都使用第一个可见 GPU；单卡是否足够取决于显存。
 - 适配器针对 **RLinf 0.3.0** 的发布包（包含旧路径 `rlinf.envs.isaaclab` 以及 `gr00t_n1d6`）。在一个独立的 IsaacLab 环境准备 `rlinf[embodied]==0.3.0` 和 GR00T N1.6 运行依赖；不要使用 Trocar 文档里的 `rlinf==0.2.0dev2` 或直接替换成 RLinf `main`。可参考 [RLinf 的 N1.6 安装函数](https://github.com/RLinf/RLinf/blob/main/requirements/install.sh) 和 [N1.6 依赖清单](https://github.com/RLinf/RLinf/blob/main/requirements/embodied/models/gr00t_n1d6.txt)。参考这些 pin 单独准备 GR00T 包、Transformers 和 CUDA 扩展，不要让它们覆盖 Isaac Sim 配套的 PyTorch/CUDA。若 GR00T 没有安装为 Python 包，可设 `GROOT_ROOT` 指向包含 `gr00t/` 的 N1.6 源码目录；RLinf 上游安装配方使用其 Isaac-GR00T fork 的 `n1.6.1-release` 分支。纯 GR00T 训练环境若是 Python 3.10，不能直接拿来启动 IsaacLab。
-- 需要**右臂 Panda–Sharpa 的 N1.6 SFT checkpoint**，不是原版 `GR00T-N1.6-3B`，也不是 LIBERO/Trocar 的 checkpoint。用 [Arena 右臂 SFT 流程](../../commands/command_panda_one_arm.sh) 训练时选 `TASK_NAME=panda_one_arm_can_sort_random` 与对应的 `LANGUAGE_INSTRUCTION`。同一套 processor 的 `processor_config.json`、`statistics.json`、`embodiment_id.json` 默认从模型目录读取；若单独保存，用 `ARENA_RLINF_PROCESSOR_PATH` 指定其所在目录。
+- 需要**右臂 Panda–Sharpa 的 N1.6 SFT checkpoint**，不是原版 `GR00T-N1.6-3B`，也不是 LIBERO/Trocar 的 checkpoint。用 [Arena 右臂 SFT 流程](../../commands/command_sharpa.sh) 训练时选 `TASK_NAME=sharpa_one_arm_can_sort_random` 与对应的 `LANGUAGE_INSTRUCTION`。同一套 processor 的 `processor_config.json`、`statistics.json`、`embodiment_id.json` 默认从模型目录读取；若单独保存，用 `ARENA_RLINF_PROCESSOR_PATH` 指定其所在目录。
 - 默认 `LAB_ROOT` 是 Arena 旁边的 `IsaacLab`；`PYTHON_BIN` 默认为该 checkout 的 `.venv/bin/python`。必要时用绝对路径覆盖这两个变量，确保该解释器加载的是选定的 IsaacLab checkout。启动脚本不会安装或同步依赖。
 
 ## 建议运行顺序

@@ -39,7 +39,9 @@ from isaaclab_arena.utils.sharpa_schema import (
 if TYPE_CHECKING:
     from isaaclab_arena.environments.isaaclab_arena_manager_based_env_cfg import IsaacLabArenaManagerBasedRLEnvCfg
 
-_PANDA_USD_DIR = Path(__file__).resolve().parents[2] / "assets" / "usd" / "franka_panda"
+_USD_DIR = Path(__file__).resolve().parents[2] / "assets" / "usd"
+_PANDA_USD_DIR = _USD_DIR / "franka_panda"
+_AUBO_RIGHT_SHARPA_USD = _USD_DIR / "aubo_i5" / "aubo_i5_right_sharpa.usd"
 # Move the shorter Panda arms closer to the pickup slots without moving the table.
 _PANDA_STAND_Y = -0.22
 _PANDA_BASE_YAW_DEG = {"left": 155.0, "right": 25.0}
@@ -223,22 +225,23 @@ class SharpaPandaRightArm(SharpaRightArm):
 
 @register_asset
 class SharpaAuboI5RightArm(SharpaRightArm):
-    """One fixed-base AUBO i5 with a separately supplied, preassembled right Sharpa asset."""
+    """One fixed-base AUBO i5 carrying a right Sharpa hand."""
 
     registry_name = "sharpa_aubo_i5_right_arm"
     arm_joint_names = AUBO_I5_ARM_JOINT_NAMES
     pose_arm_speed_rad_s = min(_AUBO_I5_VELOCITY_LIMITS.values())
 
     def _make_scene_cfg(self) -> SharpaRightArmSceneCfg:
-        path = Path(os.environ.get("AUBO_I5_SHARPA_USD", "")).expanduser()
+        path = Path(os.environ.get("AUBO_I5_SHARPA_USD", _AUBO_RIGHT_SHARPA_USD)).expanduser()
         if path.suffix.lower() not in {".usd", ".usda", ".usdc"} or not path.is_file():
-            raise ValueError("Set AUBO_I5_SHARPA_USD to an existing preassembled AUBO i5 + right Sharpa USD file.")
+            raise ValueError(f"Missing preassembled AUBO i5 + right Sharpa USD: {path}")
 
         calibration_path = os.environ.get("AUBO_I5_SHARPA_CALIBRATION")
         calibration = json.loads(Path(calibration_path).expanduser().read_text()) if calibration_path else {}
         if not isinstance(calibration, dict):
             raise ValueError("AUBO_I5_SHARPA_CALIBRATION must contain a JSON object.")
-        home_deg = _calibration_vector(calibration, "home_deg", (0.0, -35.0, 100.0, 0.0, 75.0, 0.0))
+        # Seed the compact IK branch for the bundled asset. Calibration can select another branch.
+        home_deg = _calibration_vector(calibration, "home_deg", (85.0, 0.0, 128.0, -42.0, -74.0, -108.0))
         if any(abs(angle) > 360.0 for angle in home_deg):
             raise ValueError("AUBO home_deg must be within the URDF's [-360, 360] degree limits.")
         mount_xyz = _calibration_vector(calibration, "mount_xyz", (0.25, self.stand_y, 1.0))
@@ -250,20 +253,41 @@ class SharpaAuboI5RightArm(SharpaRightArm):
         if not math.isfinite(yaw_deg):
             raise ValueError("AUBO base_yaw_deg must be finite.")
         self.stand_y = mount_xyz[1]
-        return SharpaRightArmSceneCfg(
-            stand=_make_stand(self.stand_y),
-            right_arm=_make_arm(
-                "right",
-                usd_path=path.resolve(),
-                arm_joints=self.arm_joint_names,
-                home_deg=home_deg,
-                base_yaw_deg=yaw_deg,
-                stand_y=self.stand_y,
-                mount_xyz=mount_xyz,
-                effort_limits=_AUBO_I5_EFFORT_LIMITS,
-                velocity_limits=_AUBO_I5_VELOCITY_LIMITS,
-            ),
+        right_arm = _make_arm(
+            "right",
+            usd_path=path.resolve(),
+            arm_joints=self.arm_joint_names,
+            home_deg=home_deg,
+            base_yaw_deg=yaw_deg,
+            stand_y=self.stand_y,
+            mount_xyz=mount_xyz,
+            effort_limits=_AUBO_I5_EFFORT_LIMITS,
+            velocity_limits=_AUBO_I5_VELOCITY_LIMITS,
         )
+        T_E_P = _match_panda_right_palm_home(right_arm, self.arm_joint_names)
+        if any(
+            not lo <= value <= hi
+            for lo, value, hi in zip(self.workspace_min, T_E_P[:3, 3], self.workspace_max, strict=True)
+        ):
+            raise ValueError("The common Sharpa home palm position is outside the AUBO workspace.")
+        return SharpaRightArmSceneCfg(right_arm=right_arm, stand=_make_stand(self.stand_y))
+
+
+def _match_panda_right_palm_home(arm: ArticulationCfg, joint_names: tuple[str, ...]):
+    """Set arm-only reset defaults for the existing Panda right palm pose."""
+    from isaaclab_arena.embodiments.sharpa_home_ik import SharpaPalmKinematics
+
+    panda = _make_panda_arm("right")
+    panda_fk = SharpaPalmKinematics(
+        panda.spawn.usd_path, PANDA_ARM_JOINT_NAMES, panda.init_state.pos, panda.init_state.rot
+    )
+    T_E_P = panda_fk.palm_pose([panda.init_state.joint_pos[name] for name in PANDA_ARM_JOINT_NAMES])
+    arm_kinematics = SharpaPalmKinematics(arm.spawn.usd_path, joint_names, arm.init_state.pos, arm.init_state.rot)
+    seed_joint_pos = [arm.init_state.joint_pos[name] for name in joint_names]
+    home = arm_kinematics.solve_home(T_E_P, seed_joint_pos)
+    # Ordinary resets read these defaults; reset_to() can still restore a recorded state.
+    arm.init_state.joint_pos.update(zip(joint_names, map(float, home), strict=True))
+    return T_E_P
 
 
 def _calibration_vector(calibration: dict, key: str, default: tuple[float, ...]) -> tuple[float, ...]:

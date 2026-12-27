@@ -190,7 +190,7 @@ class SingleArmCanSortTask(TaskBase):
             raise ValueError("Single-arm can-sort Mimic requires a single arm and --control_mode pose.")
 
         mimic = MimicEnvCfg()
-        mimic.datagen_config.name = "panda_one_arm_can_sort_random_D0"
+        mimic.datagen_config.name = "sharpa_one_arm_can_sort_random_D0"
         for key, value in MIMIC_DATAGEN_CONFIG_DEFAULTS.items():
             setattr(mimic.datagen_config, key, value)
         mimic.subtask_configs["right"] = [

@@ -40,12 +40,14 @@ def test_retarget_rejects_wrong_task_time_and_raw_xr(tmp_path):
     with h5py.File(tmp_path / "panda.hdf5", "x") as file:
         file.attrs["format_version"] = 1
         data = file.create_group("data")
-        data.attrs["env_args"] = json.dumps({"env_name": "can_sort", "sim_args": {"dt": 0.005, "decimation": 4}})
-        validate_source(file, "can_sort", 0.02)
+        data.attrs["env_args"] = json.dumps(
+            {"env_name": "panda_one_arm_can_sort_random", "sim_args": {"dt": 0.005, "decimation": 4}}
+        )
+        validate_source(file, "sharpa_one_arm_can_sort_random", 0.02)
         with pytest.raises(ValueError, match="same task"):
-            validate_source(file, "pouring", 0.02)
+            validate_source(file, "sharpa_one_arm_pouring", 0.02)
         with pytest.raises(ValueError, match="timestep"):
-            validate_source(file, "can_sort", 0.04)
+            validate_source(file, "sharpa_one_arm_can_sort_random", 0.04)
 
         commands = np.zeros((2, 31), dtype=np.float32)
         commands[:, 6:8] = (1, 2)  # Identity XYZW quaternion, absolute command mode.

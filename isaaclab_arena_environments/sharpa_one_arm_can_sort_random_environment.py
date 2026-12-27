@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from isaaclab_arena.assets.register import register_environment
-from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentCfg, ArenaEnvironmentFactory
-from isaaclab_arena.utils.sharpa_schema import validate_right_sharpa_embodiment
+from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentFactory
+from isaaclab_arena.environments.shared_tasks.sharpa_one_arm_cfg import SharpaOneArmCfg
 from isaaclab_arena.environments.shared_tasks.can_sort_random import (
     BOX_CLOCKWISE_90_ROTATION_XYZW,
     BOX_SCALE,
@@ -40,13 +40,9 @@ _BOX_SLOTS_XY = ((-0.02, 0.29), (0.21, 0.29))
 
 
 @dataclass
-class PandaOneArmCanSortRandomEnvironmentCfg(ArenaEnvironmentCfg):
-    """Configure the right-arm Panda color-sorting task."""
+class SharpaOneArmCanSortRandomEnvironmentCfg(SharpaOneArmCfg):
+    """Configure the right-hand Sharpa color-sorting task."""
 
-    embodiment: str = "sharpa_panda_right_arm"
-    teleop_device: str | None = None
-    control_mode: str = "joint"
-    """Use 'pose' for XR recordings, replay, and Mimic; use 'joint' for joint-target rollout."""
     episode_length_s: float = 10.0
     randomize_object_poses: bool = True
     """Independently swap can and tray colors and jitter the two rows at reset."""
@@ -59,11 +55,7 @@ class PandaOneArmCanSortRandomEnvironmentCfg(ArenaEnvironmentCfg):
     """Maximum can linear [m/s] and angular [rad/s] speed for a completed placement."""
 
     def __post_init__(self) -> None:
-        validate_right_sharpa_embodiment(self.embodiment)
-        if self.teleop_device not in (None, "openxr"):
-            raise ValueError("Panda one-arm can-sort supports only 'openxr' for teleoperation.")
-        if self.control_mode not in ("joint", "pose"):
-            raise ValueError("Panda one-arm can-sort control_mode must be 'joint' or 'pose'.")
+        super().__post_init__()
         assert self.randomization_seed is None or (
             isinstance(self.randomization_seed, int) and 0 <= self.randomization_seed < 2**63
         ), "randomization_seed must be None or an integer in [0, 2**63)"
@@ -99,13 +91,13 @@ def _reset_can_sort_rows(
 
 
 @register_environment
-class PandaOneArmCanSortRandomEnvironment(ArenaEnvironmentFactory[PandaOneArmCanSortRandomEnvironmentCfg]):
-    """Build the Panda right-hand sorting scene with both color sets from GR1 can-sort."""
+class SharpaOneArmCanSortRandomEnvironment(ArenaEnvironmentFactory[SharpaOneArmCanSortRandomEnvironmentCfg]):
+    """Build the Sharpa right-hand sorting scene with both color sets from GR1 can-sort."""
 
-    name = "panda_one_arm_can_sort_random"
-    _legacy_argparse_cfg_type = PandaOneArmCanSortRandomEnvironmentCfg
+    name = "sharpa_one_arm_can_sort_random"
+    _legacy_argparse_cfg_type = SharpaOneArmCanSortRandomEnvironmentCfg
 
-    def build(self, cfg: PandaOneArmCanSortRandomEnvironmentCfg) -> IsaacLabArenaEnvironment:
+    def build(self, cfg: SharpaOneArmCanSortRandomEnvironmentCfg) -> IsaacLabArenaEnvironment:
         import isaaclab.envs.mdp as mdp
         import isaaclab.sim as sim_utils
         from isaaclab.managers import EventTermCfg
@@ -243,7 +235,7 @@ class PandaOneArmCanSortRandomEnvironment(ArenaEnvironmentFactory[PandaOneArmCan
 
         enable_openxr = cfg.teleop_device == "openxr"
         enable_pose_control = cfg.control_mode == "pose" or enable_openxr
-        embodiment = self.asset_registry.get_asset_by_name(cfg.embodiment)(
+        embodiment = self.asset_registry.get_asset_by_name(cfg.arm_embodiment)(
             enable_cameras=cfg.enable_cameras, enable_openxr=enable_openxr, enable_pose_control=enable_pose_control
         )
         if enable_pose_control:

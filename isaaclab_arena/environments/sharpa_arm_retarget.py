@@ -44,7 +44,11 @@ def validate_source(file, task: str, step_dt: float) -> None:
     """Require the same task, quaternion convention, and control timestep on both arms."""
     data = file["data"]
     env_args = json.loads(data.attrs.get("env_args", "{}"))
-    if (env_args.get("env_name") or "").split(":")[-1] != task.split(":")[-1]:
+    source_task = (env_args.get("env_name") or "").split(":")[-1]
+    # Older calibrated recordings store the original single-arm task ID.
+    if source_task.startswith("panda_one_arm_"):
+        source_task = "sharpa_one_arm_" + source_task.removeprefix("panda_one_arm_")
+    if source_task != task.split(":")[-1]:
         raise ValueError("Arm retargeting requires the source recording and target environment to use the same task.")
     if file.attrs.get("format_version", 0) != 1:
         raise ValueError("Arm retargeting requires an Isaac Lab XYZW (format_version=1) recording.")

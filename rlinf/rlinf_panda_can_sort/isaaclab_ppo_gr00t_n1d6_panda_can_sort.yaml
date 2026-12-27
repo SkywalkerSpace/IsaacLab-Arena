@@ -77,7 +77,7 @@ env:
       info_on_video: true
       video_base_dir: ${runner.logger.log_path}/video/train
     init_params:
-      id: panda_one_arm_can_sort_random
+      id: sharpa_one_arm_can_sort_random
       num_envs: null
       task_description: ${oc.env:ARENA_RLINF_INSTRUCTION,'Use the right hand to lift the can from the left pickup slot and place it directly into the tray of the same color. Leave the other can in its holder.'}
   eval:

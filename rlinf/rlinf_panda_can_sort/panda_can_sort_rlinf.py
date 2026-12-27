@@ -12,7 +12,7 @@ import torch
 
 from isaaclab_arena.utils.sharpa_schema import LANGUAGE_KEY, RIGHT_ARM_JOINT_FEATURE_GROUPS
 
-TASK_ID = "panda_one_arm_can_sort_random"
+TASK_ID = "sharpa_one_arm_can_sort_random"
 CONVERTER = "arena_sharpa_panda_right_arm"
 CAMERAS = (
     ("robot_pov_cam_rgb", "ego_view"),
@@ -83,13 +83,13 @@ def _make_sim(num_envs: int, seed: int, randomize: bool, instruction: str) -> tu
         from isaaclab_arena.environments.arena_env_builder import ArenaEnvBuilder
         from isaaclab_arena.environments.arena_env_builder_cfg import ArenaEnvBuilderCfg
         from isaaclab_arena.utils.physics_backend import PhysicsBackend
-        from isaaclab_arena_environments.panda_one_arm_can_sort_random_environment import (
-            PandaOneArmCanSortRandomEnvironment,
-            PandaOneArmCanSortRandomEnvironmentCfg,
+        from isaaclab_arena_environments.sharpa_one_arm_can_sort_random_environment import (
+            SharpaOneArmCanSortRandomEnvironment,
+            SharpaOneArmCanSortRandomEnvironmentCfg,
         )
 
-        arena = PandaOneArmCanSortRandomEnvironment().build(
-            PandaOneArmCanSortRandomEnvironmentCfg(
+        arena = SharpaOneArmCanSortRandomEnvironment().build(
+            SharpaOneArmCanSortRandomEnvironmentCfg(
                 control_mode="joint",
                 enable_cameras=True,
                 randomize_object_poses=randomize,

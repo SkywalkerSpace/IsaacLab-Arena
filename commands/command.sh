@@ -1,32 +1,35 @@
 
-export TASK_NAME=panda_one_arm_can_sort_random
+export TASK_NAME=sharpa_one_arm_can_sort_random
 export LANGUAGE_INSTRUCTION="pick the can and put it in the box of the same color"
 
-export TASK_NAME=panda_one_arm_coffee
+export TASK_NAME=sharpa_one_arm_coffee
 export LANGUAGE_INSTRUCTION="insert the coffee pod into the coffee machine and close the lid"
 
-export TASK_NAME=panda_one_arm_box_lid
+export TASK_NAME=sharpa_one_arm_box_lid
 export LANGUAGE_INSTRUCTION="pick up the lid by its handle and place it on the box"
 
-export TASK_NAME=panda_one_arm_drawer_cleanup
+export TASK_NAME=sharpa_one_arm_drawer_cleanup
 export LANGUAGE_INSTRUCTION="pick the cup and open the drawer, then put the cup in the drawer and close the drawer"
 
-export TASK_NAME=panda_one_arm_lift_tray
+export TASK_NAME=sharpa_one_arm_lift_tray
 export LANGUAGE_INSTRUCTION="put the two objects in the tray"
 
-export TASK_NAME=panda_one_arm_pouring
+export TASK_NAME=sharpa_one_arm_pouring
 export LANGUAGE_INSTRUCTION="pick up the cup, pour the ball into the bowl, then pick up the bowl and place it on the tray"
 
 
-s=commands/command_panda_one_arm.sh
-bash "$s" record
-bash "$s" annotate
-bash "$s" generate
-bash "$s" replay-generated
+SHARPA_ARM=panda  # or aubo_i5
+sharpa() { bash commands/command_sharpa.sh "$1" --sharpa_arm "$SHARPA_ARM"; }
+sharpa record
+sharpa annotate
+sharpa generate
+sharpa replay-generated
 export DATA_SOURCE=generated
-bash "$s" convert
-bash "$s" train
-bash "$s" open-loop
+sharpa convert
+sharpa train
+sharpa open-loop
+# In another terminal with the same settings: sharpa serve
+# sharpa evaluate
 
 
 # ----- ----- ----- ----- ----- ----- ----- ----- #

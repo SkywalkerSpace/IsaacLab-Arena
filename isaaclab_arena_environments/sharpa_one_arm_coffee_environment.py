@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from isaaclab_arena.assets.register import register_environment
-from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentCfg, ArenaEnvironmentFactory
-from isaaclab_arena.utils.sharpa_schema import validate_right_sharpa_embodiment
+from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentFactory
+from isaaclab_arena.environments.shared_tasks.sharpa_one_arm_cfg import SharpaOneArmCfg
 
 if TYPE_CHECKING:
     from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
@@ -23,13 +23,9 @@ _TABLE_HEIGHT = 1.0
 
 
 @dataclass
-class PandaOneArmCoffeeEnvironmentCfg(ArenaEnvironmentCfg):
-    """Configure the Panda right-arm coffee pod insertion and lid-closing task."""
+class SharpaOneArmCoffeeEnvironmentCfg(SharpaOneArmCfg):
+    """Configure the Sharpa right-hand coffee pod insertion and lid-closing task."""
 
-    embodiment: str = "sharpa_panda_right_arm"
-    teleop_device: str | None = None
-    control_mode: str = "joint"
-    """Use 'pose' for XR recording, replay and Mimic, and 'joint' for joint-target rollout."""
     episode_length_s: float = 15.0
     randomize_object_poses: bool = True
     randomization_seed: int | None = 42
@@ -39,11 +35,7 @@ class PandaOneArmCoffeeEnvironmentCfg(ArenaEnvironmentCfg):
     """Maximum hinge angle from fully closed for success [rad]."""
 
     def __post_init__(self) -> None:
-        validate_right_sharpa_embodiment(self.embodiment)
-        if self.teleop_device not in (None, "openxr"):
-            raise ValueError("Panda one-arm coffee supports only 'openxr' for teleoperation.")
-        if self.control_mode not in ("joint", "pose"):
-            raise ValueError("Panda one-arm coffee control_mode must be 'joint' or 'pose'.")
+        super().__post_init__()
         assert math.isfinite(self.episode_length_s) and self.episode_length_s > 0, "episode_length_s must be positive"
         assert 0 < self.success_max_lid_angle < math.pi / 2, "success_max_lid_angle must be in (0, pi/2)"
         assert self.randomization_seed is None or (
@@ -52,13 +44,13 @@ class PandaOneArmCoffeeEnvironmentCfg(ArenaEnvironmentCfg):
 
 
 @register_environment
-class PandaOneArmCoffeeEnvironment(ArenaEnvironmentFactory[PandaOneArmCoffeeEnvironmentCfg]):
+class SharpaOneArmCoffeeEnvironment(ArenaEnvironmentFactory[SharpaOneArmCoffeeEnvironmentCfg]):
     """Use the right hand to insert the original coffee pod and close the original machine's lid."""
 
-    name = "panda_one_arm_coffee"
-    _legacy_argparse_cfg_type = PandaOneArmCoffeeEnvironmentCfg
+    name = "sharpa_one_arm_coffee"
+    _legacy_argparse_cfg_type = SharpaOneArmCoffeeEnvironmentCfg
 
-    def build(self, cfg: PandaOneArmCoffeeEnvironmentCfg) -> IsaacLabArenaEnvironment:
+    def build(self, cfg: SharpaOneArmCoffeeEnvironmentCfg) -> IsaacLabArenaEnvironment:
         import isaaclab.envs.mdp as mdp
         import isaaclab.sim as sim_utils
         from isaaclab.actuators import ImplicitActuatorCfg
@@ -188,7 +180,7 @@ class PandaOneArmCoffeeEnvironment(ArenaEnvironmentFactory[PandaOneArmCoffeeEnvi
 
         enable_openxr = cfg.teleop_device == "openxr"
         enable_pose_control = cfg.control_mode == "pose" or enable_openxr
-        embodiment = self.asset_registry.get_asset_by_name(cfg.embodiment)(
+        embodiment = self.asset_registry.get_asset_by_name(cfg.arm_embodiment)(
             enable_cameras=cfg.enable_cameras, enable_openxr=enable_openxr, enable_pose_control=enable_pose_control
         )
         if enable_pose_control:

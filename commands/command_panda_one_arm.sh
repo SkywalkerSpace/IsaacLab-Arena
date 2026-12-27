@@ -18,7 +18,7 @@ usage() {
     'DATA_SOURCE=recorded (default) or generated selects the replay used for training.' \
     'Use 22-axis demos and matching checkpoints; old 16-axis data and checkpoints are incompatible.' \
     'For the default task, record demos by placing obj1 first and then obj0.' \
-    'Set TASK_NAME=panda_one_arm_box_lid to record and train the handled lid task.' \
+    'Set TASK_NAME=sharpa_one_arm_box_lid to record and train the handled lid task.' \
     'Set TASK_NAME and LANGUAGE_INSTRUCTION for other right-arm Panda tasks.' \
     'Arena: ARENA_PYTHON, LAB_ROOT, CLOUDXR_ENV. GR00T: GROOT_ROOT, MODEL_DIR, CHECKPOINT.' \
     'Run serve in a separate shell before evaluate; match PORT (default 5555).'
@@ -34,7 +34,7 @@ case "${1:-help}" in
   help|-h|--help) usage; exit 0 ;;
 esac
 
-TASK=${TASK_NAME:-panda_one_arm_lift_tray}
+TASK=${TASK_NAME:-sharpa_one_arm_lift_tray}
 PANDA=sharpa_panda_right_arm
 AUBO=sharpa_aubo_i5_right_arm
 SOURCE_EMBODIMENT=${SOURCE_EMBODIMENT:-$PANDA}
@@ -47,14 +47,14 @@ for arm in "$SOURCE_EMBODIMENT" "$EMBODIMENT"; do
 done
 DEFAULT_EPISODE_LENGTH_S=10
 case "$TASK" in
-  panda_one_arm_lift_tray)
+  sharpa_one_arm_lift_tray)
     INSTRUCTION=${LANGUAGE_INSTRUCTION:-'Pick up both objects with the right hand and place them in the tray.'}
     ;;
-  panda_one_arm_box_lid)
+  sharpa_one_arm_box_lid)
     INSTRUCTION=${LANGUAGE_INSTRUCTION:-'Pick up the lid by its handle with the right hand and place it on the box.'}
     DEFAULT_EPISODE_LENGTH_S=15
     ;;
-  panda_one_arm_can_sort_random)
+  sharpa_one_arm_can_sort_random)
     INSTRUCTION=${LANGUAGE_INSTRUCTION:-'Pick the can and put it in the box of the same color.'}
     ;;
   *) INSTRUCTION=${LANGUAGE_INSTRUCTION:?Set LANGUAGE_INSTRUCTION for the selected TASK_NAME.} ;;

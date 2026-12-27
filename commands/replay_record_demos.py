@@ -448,7 +448,7 @@ def main():  # noqa: C901
                         if tuple(first_action.shape) != expected_shape:
                             hint = "Rebuild the replay environment with the same controller used to record the demo."
                             task_name = task.split(":")[-1]
-                            if task_name == "panda_two_arm_lift_tray" or task_name.startswith("panda_one_arm_"):
+                            if task_name == "panda_two_arm_lift_tray" or task_name.startswith("sharpa_one_arm_"):
                                 hint += (
                                     " For Panda–Sharpa OpenXR/Mimic demos, pass --control_mode pose and use recordings"
                                     " with 22 axes per hand."

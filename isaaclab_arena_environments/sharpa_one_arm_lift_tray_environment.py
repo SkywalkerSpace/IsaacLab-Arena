@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from isaaclab_arena.assets.register import register_environment
-from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentCfg, ArenaEnvironmentFactory
-from isaaclab_arena.utils.sharpa_schema import validate_right_sharpa_embodiment
+from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentFactory
+from isaaclab_arena.environments.shared_tasks.sharpa_one_arm_cfg import SharpaOneArmCfg
 
 if TYPE_CHECKING:
     from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
@@ -23,13 +23,9 @@ _TABLE_HEIGHT = 1.0
 
 
 @dataclass
-class PandaOneArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
-    """Configure the right-arm Panda pick-and-place tray task."""
+class SharpaOneArmLiftTrayEnvironmentCfg(SharpaOneArmCfg):
+    """Configure the right-hand Sharpa pick-and-place tray task."""
 
-    embodiment: str = "sharpa_panda_right_arm"
-    teleop_device: str | None = None
-    control_mode: str = "joint"
-    """Use 'pose' for XR recording, replay and Mimic, and 'joint' for joint-target rollout."""
     episode_length_s: float = 10.0
     pickup_height: float = 0.05
     randomize_object_poses: bool = True
@@ -45,11 +41,7 @@ class PandaOneArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
     pot_reference_offset: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])
 
     def __post_init__(self) -> None:
-        validate_right_sharpa_embodiment(self.embodiment)
-        if self.teleop_device not in (None, "openxr"):
-            raise ValueError("Panda one-arm lift-tray supports only 'openxr' for teleoperation.")
-        if self.control_mode not in ("joint", "pose"):
-            raise ValueError("Panda one-arm lift-tray control_mode must be 'joint' or 'pose'.")
+        super().__post_init__()
         assert self.randomization_seed is None or (
             isinstance(self.randomization_seed, int) and 0 <= self.randomization_seed < 2**63
         ), "randomization_seed must be None or an integer in [0, 2**63)"
@@ -70,13 +62,13 @@ class PandaOneArmLiftTrayEnvironmentCfg(ArenaEnvironmentCfg):
 
 
 @register_environment
-class PandaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[PandaOneArmLiftTrayEnvironmentCfg]):
+class SharpaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaOneArmLiftTrayEnvironmentCfg]):
     """Pick up both objects with the right hand and place them in the tray."""
 
-    name = "panda_one_arm_lift_tray"
-    _legacy_argparse_cfg_type = PandaOneArmLiftTrayEnvironmentCfg
+    name = "sharpa_one_arm_lift_tray"
+    _legacy_argparse_cfg_type = SharpaOneArmLiftTrayEnvironmentCfg
 
-    def build(self, cfg: PandaOneArmLiftTrayEnvironmentCfg) -> IsaacLabArenaEnvironment:
+    def build(self, cfg: SharpaOneArmLiftTrayEnvironmentCfg) -> IsaacLabArenaEnvironment:
         import isaaclab.envs.mdp as mdp
         import isaaclab.sim as sim_utils
         from isaaclab.managers import EventTermCfg, SceneEntityCfg
@@ -168,7 +160,7 @@ class PandaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[PandaOneArmLiftTray
         )
         enable_openxr = cfg.teleop_device == "openxr"
         enable_pose_control = cfg.control_mode == "pose" or enable_openxr
-        embodiment = self.asset_registry.get_asset_by_name(cfg.embodiment)(
+        embodiment = self.asset_registry.get_asset_by_name(cfg.arm_embodiment)(
             enable_cameras=cfg.enable_cameras,
             enable_openxr=enable_openxr,
             enable_pose_control=enable_pose_control,

@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from isaaclab_arena.assets.register import register_environment
-from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentCfg, ArenaEnvironmentFactory
-from isaaclab_arena.utils.sharpa_schema import validate_right_sharpa_embodiment
+from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentFactory
+from isaaclab_arena.environments.shared_tasks.sharpa_one_arm_cfg import SharpaOneArmCfg
 
 if TYPE_CHECKING:
     from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
@@ -23,13 +23,9 @@ _TABLE_HEIGHT = 1.0
 
 
 @dataclass
-class PandaOneArmDrawerCleanupEnvironmentCfg(ArenaEnvironmentCfg):
-    """Configure the Panda right-arm drawer cleanup task."""
+class SharpaOneArmDrawerCleanupEnvironmentCfg(SharpaOneArmCfg):
+    """Configure the Sharpa right-hand drawer cleanup task."""
 
-    embodiment: str = "sharpa_panda_right_arm"
-    teleop_device: str | None = None
-    control_mode: str = "joint"
-    """Use 'pose' for XR recording, replay and Mimic, and 'joint' for joint-target rollout."""
     episode_length_s: float = 20.0
     randomize_object_poses: bool = True
     randomization_seed: int | None = 42
@@ -37,11 +33,7 @@ class PandaOneArmDrawerCleanupEnvironmentCfg(ArenaEnvironmentCfg):
     drawer_mug_path: str = str(_ASSET_DIR / "drawer_hollow_mug.usd")
 
     def __post_init__(self) -> None:
-        validate_right_sharpa_embodiment(self.embodiment)
-        if self.teleop_device not in (None, "openxr"):
-            raise ValueError("Panda one-arm drawer cleanup supports only 'openxr' for teleoperation.")
-        if self.control_mode not in ("joint", "pose"):
-            raise ValueError("Panda one-arm drawer cleanup control_mode must be 'joint' or 'pose'.")
+        super().__post_init__()
         assert math.isfinite(self.episode_length_s) and self.episode_length_s > 0, "episode_length_s must be positive"
         assert self.randomization_seed is None or (
             isinstance(self.randomization_seed, int) and 0 <= self.randomization_seed < 2**63
@@ -49,13 +41,13 @@ class PandaOneArmDrawerCleanupEnvironmentCfg(ArenaEnvironmentCfg):
 
 
 @register_environment
-class PandaOneArmDrawerCleanupEnvironment(ArenaEnvironmentFactory[PandaOneArmDrawerCleanupEnvironmentCfg]):
+class SharpaOneArmDrawerCleanupEnvironment(ArenaEnvironmentFactory[SharpaOneArmDrawerCleanupEnvironmentCfg]):
     """Open the original GR1 drawer, put the mug inside, and close it with one right hand."""
 
-    name = "panda_one_arm_drawer_cleanup"
-    _legacy_argparse_cfg_type = PandaOneArmDrawerCleanupEnvironmentCfg
+    name = "sharpa_one_arm_drawer_cleanup"
+    _legacy_argparse_cfg_type = SharpaOneArmDrawerCleanupEnvironmentCfg
 
-    def build(self, cfg: PandaOneArmDrawerCleanupEnvironmentCfg) -> IsaacLabArenaEnvironment:
+    def build(self, cfg: SharpaOneArmDrawerCleanupEnvironmentCfg) -> IsaacLabArenaEnvironment:
         import isaaclab.envs.mdp as mdp
         import isaaclab.sim as sim_utils
         from isaaclab.managers import EventTermCfg, SceneEntityCfg
@@ -166,7 +158,7 @@ class PandaOneArmDrawerCleanupEnvironment(ArenaEnvironmentFactory[PandaOneArmDra
 
         enable_openxr = cfg.teleop_device == "openxr"
         enable_pose_control = cfg.control_mode == "pose" or enable_openxr
-        embodiment = self.asset_registry.get_asset_by_name(cfg.embodiment)(
+        embodiment = self.asset_registry.get_asset_by_name(cfg.arm_embodiment)(
             enable_cameras=cfg.enable_cameras, enable_openxr=enable_openxr, enable_pose_control=enable_pose_control
         )
         if enable_pose_control:

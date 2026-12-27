@@ -199,7 +199,7 @@ class SingleArmPouringTask(TaskBase):
             raise ValueError("Single-arm pouring Mimic requires a single arm and --control_mode pose.")
 
         mimic = MimicEnvCfg()
-        mimic.datagen_config.name = "panda_one_arm_pouring_D0"
+        mimic.datagen_config.name = "sharpa_one_arm_pouring_D0"
         for key, value in MIMIC_DATAGEN_CONFIG_DEFAULTS.items():
             setattr(mimic.datagen_config, key, value)
         stages = (

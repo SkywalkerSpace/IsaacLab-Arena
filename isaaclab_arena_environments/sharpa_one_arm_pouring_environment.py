@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from isaaclab_arena.assets.register import register_environment
-from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentCfg, ArenaEnvironmentFactory
-from isaaclab_arena.utils.sharpa_schema import validate_right_sharpa_embodiment
+from isaaclab_arena.environments.arena_environment_factory import ArenaEnvironmentFactory
+from isaaclab_arena.environments.shared_tasks.sharpa_one_arm_cfg import SharpaOneArmCfg
 from isaaclab_arena.environments.shared_tasks.pouring import (
     BALL_SCALE,
     CUP_GRASP_MIN_LIFT,
@@ -42,13 +42,9 @@ _CUP_YAW_JITTER = math.radians(25.0)
 
 
 @dataclass
-class PandaOneArmPouringEnvironmentCfg(ArenaEnvironmentCfg):
-    """Configure the Panda right-arm pouring task."""
+class SharpaOneArmPouringEnvironmentCfg(SharpaOneArmCfg):
+    """Configure the Sharpa right-hand pouring task."""
 
-    embodiment: str = "sharpa_panda_right_arm"
-    teleop_device: str | None = None
-    control_mode: str = "joint"
-    """Use 'pose' for XR recording, replay and Mimic, and 'joint' for joint-target rollout."""
     episode_length_s: float = 25.0
     randomize_object_poses: bool = True
     randomization_seed: int | None = 42
@@ -59,11 +55,7 @@ class PandaOneArmPouringEnvironmentCfg(ArenaEnvironmentCfg):
     pouring_pad_path: str = str(_ASSET_DIR / "pouring_pad.usd")
 
     def __post_init__(self) -> None:
-        validate_right_sharpa_embodiment(self.embodiment)
-        if self.teleop_device not in (None, "openxr"):
-            raise ValueError("Panda one-arm pouring supports only 'openxr' for teleoperation.")
-        if self.control_mode not in ("joint", "pose"):
-            raise ValueError("Panda one-arm pouring control_mode must be 'joint' or 'pose'.")
+        super().__post_init__()
         assert math.isfinite(self.episode_length_s) and self.episode_length_s > 0, "episode_length_s must be positive"
         assert self.randomization_seed is None or (
             isinstance(self.randomization_seed, int) and 0 <= self.randomization_seed < 2**63
@@ -71,13 +63,13 @@ class PandaOneArmPouringEnvironmentCfg(ArenaEnvironmentCfg):
 
 
 @register_environment
-class PandaOneArmPouringEnvironment(ArenaEnvironmentFactory[PandaOneArmPouringEnvironmentCfg]):
+class SharpaOneArmPouringEnvironment(ArenaEnvironmentFactory[SharpaOneArmPouringEnvironmentCfg]):
     """Pour from the original GR1 cup and move the filled bowl using only the right hand."""
 
-    name = "panda_one_arm_pouring"
-    _legacy_argparse_cfg_type = PandaOneArmPouringEnvironmentCfg
+    name = "sharpa_one_arm_pouring"
+    _legacy_argparse_cfg_type = SharpaOneArmPouringEnvironmentCfg
 
-    def build(self, cfg: PandaOneArmPouringEnvironmentCfg) -> IsaacLabArenaEnvironment:
+    def build(self, cfg: SharpaOneArmPouringEnvironmentCfg) -> IsaacLabArenaEnvironment:
         import isaaclab.envs.mdp as mdp
         import isaaclab.sim as sim_utils
         from isaaclab.managers import EventTermCfg
@@ -200,7 +192,7 @@ class PandaOneArmPouringEnvironment(ArenaEnvironmentFactory[PandaOneArmPouringEn
 
         enable_openxr = cfg.teleop_device == "openxr"
         enable_pose_control = cfg.control_mode == "pose" or enable_openxr
-        embodiment = self.asset_registry.get_asset_by_name(cfg.embodiment)(
+        embodiment = self.asset_registry.get_asset_by_name(cfg.arm_embodiment)(
             enable_cameras=cfg.enable_cameras, enable_openxr=enable_openxr, enable_pose_control=enable_pose_control
         )
         task = SingleArmPouringTask(
