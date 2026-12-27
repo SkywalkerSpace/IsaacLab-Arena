@@ -15,7 +15,6 @@ from functools import partial
 
 from isaaclab.sim import UsdFileCfg, UsdFileWithCompliantContactCfg
 from isaaclab.sim.spawners.spawner_cfg import SpawnerCfg
-from isaaclab.sim.spawners.utils import fragment_mapping
 from isaaclab.sim.utils import make_uninstanceable, standardize_xform_ops
 from pxr import Sdf, Usd, UsdGeom, UsdShade
 
@@ -23,6 +22,14 @@ from isaaclab_arena.assets.asset_cache import get_arena_asset_cache_dir
 from isaaclab_arena.assets.physics_config import UsdFileCfgPrimPhysicsWrapper
 from isaaclab_arena.assets.spawn_cfg_geometry import SpawnCfgGeometry
 from isaaclab_arena.utils.usd.rigid_bodies import get_all_rigid_body_prim_paths_from_stage
+
+try:
+    from isaaclab.sim.spawners.utils import fragment_mapping
+except ModuleNotFoundError as exc:
+    if exc.name != "isaaclab.sim.spawners.utils":
+        raise
+    # Isaac Lab 3.0 EA kept this helper in the private module.
+    from isaaclab.sim.spawners._utils import fragment_mapping
 
 _COPY_ROOT = Sdf.Path("/AlignedAsset")
 """Default prim of a written copy."""
@@ -95,8 +102,9 @@ def _assert_settings_do_not_name_asset_prims(spawn_cfg: UsdFileCfg) -> None:
     # Fields that also accept schema fragments keyed by prim path pattern; deformable_props takes only a config.
     property_settings = {
         "mass_props": spawn_cfg.mass_props,
-        "volume_deformable_props": spawn_cfg.volume_deformable_props,
-        "surface_deformable_props": spawn_cfg.surface_deformable_props,
+        # These fields were added in Isaac Lab 3.0 GA.
+        "volume_deformable_props": getattr(spawn_cfg, "volume_deformable_props", None),
+        "surface_deformable_props": getattr(spawn_cfg, "surface_deformable_props", None),
         "rigid_props": spawn_cfg.rigid_props,
         "collision_props": spawn_cfg.collision_props,
         "articulation_props": spawn_cfg.articulation_props,
