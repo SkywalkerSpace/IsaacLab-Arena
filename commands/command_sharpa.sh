@@ -4,6 +4,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+# export TASK_NAME=sharpa_one_arm_can_sort_random
+# bash commands/command_sharpa.sh record --sharpa_arm aubo_i5
+
+
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
