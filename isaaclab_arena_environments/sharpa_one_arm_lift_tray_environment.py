@@ -25,8 +25,9 @@ if TYPE_CHECKING:
 _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "usd"
 _PICKUP_SPLIT_X_M = 0.10
 _PICKUP_MIN_GAP_M = 0.05
-# Shift the tabletop and reset layout together toward the base (-Y), keeping the pot supported.
-_LAYOUT_Y_SHIFT_M = -0.15
+_PICKUP_Y_M = 0.47
+_POT_XY_M = (0.18, 0.275)
+_POT_YAW_JITTER_RAD = math.radians(3.0)
 
 
 def _pickup_spawn_x_range(nominal_x: float, xy_radius_m: float) -> tuple[float, float]:
@@ -142,10 +143,6 @@ class SharpaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaOneArmLiftTr
         from isaaclab_arena.utils.pose import Pose
         from isaaclab_arena.utils.usd.helpers import compute_local_bounding_box_from_usd
 
-        def shift_toward_base(xyz: tuple[float, float, float]) -> tuple[float, float, float]:
-            x, y, z = xyz
-            return x, y + _LAYOUT_Y_SHIFT_M, z
-
         table = Object(
             name="packing_table",
             prim_path="{ENV_REGEX_NS}/PackingTable",
@@ -155,7 +152,7 @@ class SharpaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaOneArmLiftTr
                 collision_props=sim_utils.CollisionPropertiesCfg(),
                 visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.42, 0.34, 0.27)),
             ),
-            initial_pose=Pose(position_xyz=shift_toward_base(TABLE_CENTER_XYZ_M)),
+            initial_pose=Pose(position_xyz=TABLE_CENTER_XYZ_M),
         )
 
         def make_object(name, prim_name, path, xyz, scale, yaw=0.0, is_pickup=False):
@@ -173,7 +170,7 @@ class SharpaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaOneArmLiftTr
                     ),
                 ),
                 initial_pose=Pose(
-                    position_xyz=shift_toward_base(xyz),
+                    position_xyz=xyz,
                     rotation_xyzw=(0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2)),
                 ),
             )
@@ -189,7 +186,7 @@ class SharpaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaOneArmLiftTr
             low, high = _pickup_spawn_x_range(nominal_x, xy_radius_m)
             x = min(max(nominal_x, low), high)
             z = TABLE_SURFACE_Z_M - box.min_point[0, 2].item()
-            asset = make_object(name, prim_name, path, (x, 0.55, z), scale, is_pickup=True)
+            asset = make_object(name, prim_name, path, (x, _PICKUP_Y_M, z), scale, is_pickup=True)
             return asset, (low - x, high - x)
 
         obj0, obj0_x_offsets = make_pickup("obj0", "Obj0", cfg.lift_tray_obj0_path, 0.05)
@@ -197,7 +194,7 @@ class SharpaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaOneArmLiftTr
         pot_scale = (1.65, 1.65, 1.10)
         pot_box = compute_local_bounding_box_from_usd(cfg.lift_tray_pot_path, pot_scale)
         pot_z = TABLE_SURFACE_Z_M - pot_box.min_point[0, 2].item()
-        pot = make_object("pot", "Pot", cfg.lift_tray_pot_path, (0.0, 0.30, pot_z), pot_scale, yaw=math.pi / 2)
+        pot = make_object("pot", "Pot", cfg.lift_tray_pot_path, (*_POT_XY_M, pot_z), pot_scale, yaw=math.pi / 2)
 
         @configclass
         class SingleArmLiftTrayEventsCfg:
@@ -219,7 +216,7 @@ class SharpaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaOneArmLiftTr
                     "asset_cfg": SceneEntityCfg("pot"),
                     # Keep the enlarged pot between the table edge and the pickup bands.
                     "pose_range": (
-                        {"x": (-0.05, 0.05), "y": (0.005, 0.035), "yaw": (-math.pi / 9, math.pi / 9)}
+                        {"x": (-0.05, 0.05), "y": (0.0, 0.008), "yaw": (-_POT_YAW_JITTER_RAD, _POT_YAW_JITTER_RAD)}
                         if cfg.randomize_object_poses
                         else {}
                     ),
