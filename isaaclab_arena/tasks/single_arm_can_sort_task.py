@@ -32,9 +32,9 @@ CAN_SORT_COLORS = ("blue", "red")
 
 
 def _target_is_blue(env: IsaacLabArenaManagerBasedRLEnv) -> torch.Tensor:
-    # The kinematic holders remember the starting slots even after a can moves, including on replay.
+    # The tabletop holder stays above the floor holder even after a can moves, including on replay.
     world = env.arena_world
-    return world.get_position_w("blue_can_holder")[:, 0] < world.get_position_w("red_can_holder")[:, 0]
+    return world.get_position_w("blue_can_holder")[:, 2] > world.get_position_w("red_can_holder")[:, 2]
 
 
 def _target_can_height(env: IsaacLabArenaManagerBasedRLEnv) -> torch.Tensor:
@@ -124,15 +124,15 @@ class SingleArmCanSortMimicEnv(SharpaRightMimicEnv):
 
     def get_object_poses(self, env_ids=None):
         poses = super().get_object_poses(env_ids)
-        # Read the assignment from the recorded holder poses, not from the moving cans.
-        blue = poses["blue_can_holder"][:, 0, 3] < poses["red_can_holder"][:, 0, 3]
+        # Identify the tabletop slot using the recorded holder heights, not the moving cans.
+        blue = poses["blue_can_holder"][:, 2, 3] > poses["red_can_holder"][:, 2, 3]
         poses["can"] = torch.where(blue[:, None, None], poses["blue_can"], poses["red_can"])
         poses["target_box"] = torch.where(blue[:, None, None], poses["blue_box"], poses["red_box"])
         return poses
 
 
 class SingleArmCanSortTask(TaskBase):
-    """Sort the can from the left pickup slot into its matching tray with the right hand."""
+    """Sort the can from the tabletop holder into its matching tray with the right hand."""
 
     def __init__(
         self,
@@ -147,8 +147,8 @@ class SingleArmCanSortTask(TaskBase):
         super().__init__(
             episode_length_s=episode_length_s,
             task_description=(
-                "Use the right hand to lift the can from the left pickup slot and place it directly into the "
-                "tray of the same color. Leave the other can in its holder."
+                "Use the right hand to lift the can from the tabletop holder and place it directly into the "
+                "tray of the same color. Leave the can on the floor in its holder."
             ),
         )
         self.min_height_by_color = min_height_by_color

@@ -37,6 +37,8 @@ _ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "usd"
 # Slot Z is the support surface height (tabletop or floor).
 _CAN_SLOTS_XYZ = ((0.065, 0.52, TABLE_SURFACE_Z_M), (0.195, 1.05, 0.0))
 _BOX_SLOTS_XY = ((-0.02, 0.29), (0.21, 0.29))
+_CAN_RESET_JITTER_XY_M = (0.10, 0.03)
+_BOX_RESET_JITTER_XY_M = (0.05, 0.015)
 
 
 @dataclass
@@ -73,12 +75,13 @@ def _reset_can_sort_rows(
     if len(env_ids) == 0:
         return
     rng = get_layout_rng(env, randomization_seed)
-    for slots, asset_pairs, max_jitter in (
-        (_CAN_SLOTS_XYZ, (("blue_can", "red_can"), ("blue_can_holder", "red_can_holder")), 0.015),
-        (_BOX_SLOTS_XY, (("blue_box", "red_box"),), 0.015),
+    for slots, asset_pairs, max_jitter_xy in (
+        (_CAN_SLOTS_XYZ, (("blue_can", "red_can"), ("blue_can_holder", "red_can_holder")), _CAN_RESET_JITTER_XY_M),
+        (_BOX_SLOTS_XY, (("blue_box", "red_box"),), _BOX_RESET_JITTER_XY_M),
     ):
         swap = torch.rand((len(env_ids), 1), device=env.device, generator=rng) < 0.5
-        jitter = (2.0 * torch.rand((len(env_ids), 2), device=env.device, generator=rng) - 1.0) * max_jitter
+        jitter = 2.0 * torch.rand((len(env_ids), 2), device=env.device, generator=rng) - 1.0
+        jitter *= jitter.new_tensor(max_jitter_xy)
         for blue_name, red_name in asset_pairs:
             for name, current_slot, other_slot in ((blue_name, slots[0], slots[1]), (red_name, slots[1], slots[0])):
                 asset = env.scene[name]

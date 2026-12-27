@@ -25,7 +25,7 @@ usage() {
     '  --source_sharpa_arm panda|aubo_i5 to each stage, and run retarget after record.' \
     'For lift_tray, record demos by placing obj1 first and then obj0.' \
     'DATA_SOURCE=recorded (default) uses replay-recorded; generated uses replay-generated after annotate and generate.' \
-    'Keep RECORDED_COUNT (default 300) and GENERATED_COUNT (default 1000) the same across stages.' \
+    'Keep RECORDED_COUNT (default 200) and GENERATED_COUNT (default 1000) the same across stages.' \
     'Arena: ARENA_PYTHON (default .venv/bin/python), LAB_ROOT, CLOUDXR_ENV.' \
     'GR00T: GROOT_ROOT, CUDA_VISIBLE_DEVICES, MODEL_DIR, CHECKPOINT. Run serve before evaluate; match PORT.'
 }
@@ -88,7 +88,7 @@ esac
 INSTRUCTION=${LANGUAGE_INSTRUCTION:-$DEFAULT_INSTRUCTION}
 LAB_ROOT=${LAB_ROOT:-"$ROOT/submodules/IsaacLab"}
 GROOT_ROOT=${GROOT_ROOT:-"$ROOT/submodules/Isaac-GR00T"}
-RECORDED_COUNT=${RECORDED_COUNT:-300}
+RECORDED_COUNT=${RECORDED_COUNT:-200}
 GENERATED_COUNT=${GENERATED_COUNT:-1000}
 DATA_SOURCE=${DATA_SOURCE:-recorded}
 PORT=${PORT:-5555}
@@ -215,7 +215,7 @@ if count == 0 or status not in (0, count % 256):
     require_file "$CHECKPOINT/processor_config.json"
     run_gr00t gr00t/eval/open_loop_eval.py --dataset-path "$eval_dataset" --model-path "$CHECKPOINT" \
       --embodiment-tag NEW_EMBODIMENT --traj-ids "${OPEN_LOOP_TRAJ_ID:-0}" \
-      --steps "${OPEN_LOOP_STEPS:-300}" --action-horizon 16
+      --steps "${OPEN_LOOP_STEPS:-100}" --action-horizon 16
     ;;
   serve)
     require_file "$CHECKPOINT/processor_config.json"
