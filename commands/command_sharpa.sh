@@ -6,6 +6,8 @@
 
 # export TASK_NAME=sharpa_one_arm_can_sort_random
 # bash commands/command_sharpa.sh record --sharpa_arm aubo_i5
+# bash commands/command_sharpa.sh replay-recorded --task $TASK_NAME --sharpa_arm aubo_i5 
+# bash commands/command_sharpa.sh convert --task $TASK_NAME --sharpa_arm aubo_i5
 
 
 set -euo pipefail
@@ -196,7 +198,8 @@ if count == 0 or status not in (0, count % 256):
     require_new "$DATASET"
     run_arena isaaclab_arena_gr00t/lerobot/convert_hdf5_to_lerobot.py \
       --yaml_file "$DATASET_CFG" --hdf5_name "$REPLAY_FILENAME" \
-      --language_instruction "$INSTRUCTION" --skip_failed_episodes
+      --language_instruction "$INSTRUCTION"
+      # --skip_failed_episodes
     require_file "$DATASET/meta/info.json"
     ;;
   train)
