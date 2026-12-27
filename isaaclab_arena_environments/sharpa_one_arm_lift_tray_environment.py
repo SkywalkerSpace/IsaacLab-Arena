@@ -16,6 +16,9 @@ from isaaclab_arena.environments.shared_tasks.sharpa_one_arm_cfg import SharpaOn
 from isaaclab_arena.utils.sharpa_one_arm_geometry import TABLE_CENTER_XYZ_M, TABLE_SIZE_XYZ_M, TABLE_SURFACE_Z_M
 
 if TYPE_CHECKING:
+    import torch
+    from isaaclab.envs import ManagerBasedRLEnv
+
     from isaaclab_arena.environments.isaaclab_arena_environment import IsaacLabArenaEnvironment
 
 
@@ -28,13 +31,51 @@ def _pickup_spawn_x_range(nominal_x: float, xy_radius_m: float) -> tuple[float, 
     """Keep the object's yaw-swept footprint on its side of the clearance strip."""
     # Leave 0.1 mm of slack for rounding when local poses are written in world coordinates.
     clearance_m = _PICKUP_MIN_GAP_M / 2 + 0.00005
-    low, high = nominal_x - 0.05, nominal_x + 0.05
+    low, high = nominal_x - 0.10, nominal_x + 0.10
     if nominal_x < _PICKUP_SPLIT_X_M:
         high = min(high, _PICKUP_SPLIT_X_M - clearance_m - xy_radius_m)
     else:
         low = max(low, _PICKUP_SPLIT_X_M + clearance_m + xy_radius_m)
     assert low <= high, f"Pickup at x={nominal_x} m cannot fit with {_PICKUP_MIN_GAP_M} m of clearance"
     return low, high
+
+
+def _reset_pickup_pair(
+    env: ManagerBasedRLEnv,
+    env_ids: torch.Tensor | None,
+    obj0_x_offsets: tuple[float, float],
+    obj1_x_offsets: tuple[float, float],
+    randomize_object_poses: bool,
+    randomization_seed: int | None,
+) -> None:
+    """Sample separate X ranges and randomly assign opposite Y bands per environment."""
+    import torch
+    from isaaclab.managers import SceneEntityCfg
+
+    from isaaclab_arena.environments.shared_tasks.object_layout import get_layout_rng, reset_object_pose
+
+    if env_ids is None:
+        env_ids = torch.arange(env.num_envs, device=env.device)
+    env_ids = torch.as_tensor(env_ids, dtype=torch.long, device=env.device).reshape(-1)
+    if len(env_ids) == 0:
+        return
+    obj0, obj1 = SceneEntityCfg("obj0"), SceneEntityCfg("obj1")
+    if not randomize_object_poses:
+        for asset_cfg in (obj0, obj1):
+            reset_object_pose(env, env_ids, asset_cfg, {}, randomization_seed)
+        return
+
+    rng = get_layout_rng(env, randomization_seed)
+    obj0_near = torch.rand(len(env_ids), device=env.device, generator=rng) < 0.5
+    near_y_offsets = (-0.015, 0.005)
+    far_y_offsets = (0.03, 0.05)
+    yaw_range = (-math.pi / 2, math.pi / 2)
+    for ids, obj0_y, obj1_y in (
+        (env_ids[obj0_near], near_y_offsets, far_y_offsets),
+        (env_ids[~obj0_near], far_y_offsets, near_y_offsets),
+    ):
+        for asset_cfg, x_offsets, y_offsets in ((obj0, obj0_x_offsets, obj0_y), (obj1, obj1_x_offsets, obj1_y)):
+            reset_object_pose(env, ids, asset_cfg, {"x": x_offsets, "y": y_offsets, "yaw": yaw_range}, randomization_seed)
 
 
 @dataclass
@@ -151,25 +192,32 @@ class SharpaOneArmLiftTrayEnvironment(ArenaEnvironmentFactory[SharpaOneArmLiftTr
         pot_z = TABLE_SURFACE_Z_M - pot_box.min_point[0, 2].item()
         pot = make_object("pot", "Pot", cfg.lift_tray_pot_path, (0.0, 0.30, pot_z), pot_scale, yaw=math.pi / 2)
 
-        def reset_object(name, yaw, x_offsets=(-0.05, 0.05)):
-            return EventTermCfg(
+        @configclass
+        class SingleArmLiftTrayEventsCfg:
+            reset_all = EventTermCfg(func=mdp.reset_scene_to_default, mode="reset", params={"reset_joint_targets": True})
+            reset_pickups = EventTermCfg(
+                func=_reset_pickup_pair,
+                mode="reset",
+                params={
+                    "obj0_x_offsets": obj0_x_offsets,
+                    "obj1_x_offsets": obj1_x_offsets,
+                    "randomize_object_poses": cfg.randomize_object_poses,
+                    "randomization_seed": cfg.randomization_seed,
+                },
+            )
+            reset_pot = EventTermCfg(
                 func=reset_object_pose,
                 mode="reset",
                 params={
-                    "asset_cfg": SceneEntityCfg(name),
+                    "asset_cfg": SceneEntityCfg("pot"),
                     "pose_range": (
-                        {"x": x_offsets, "y": (0.0, 0.05), "yaw": (-yaw, yaw)} if cfg.randomize_object_poses else {}
+                        {"x": (-0.05, 0.05), "y": (0.0, 0.05), "yaw": (-math.pi / 9, math.pi / 9)}
+                        if cfg.randomize_object_poses
+                        else {}
                     ),
                     "randomization_seed": cfg.randomization_seed,
                 },
             )
-
-        @configclass
-        class SingleArmLiftTrayEventsCfg:
-            reset_all = EventTermCfg(func=mdp.reset_scene_to_default, mode="reset", params={"reset_joint_targets": True})
-            reset_obj1 = reset_object("obj1", math.pi / 2, obj1_x_offsets)
-            reset_obj0 = reset_object("obj0", math.pi / 2, obj0_x_offsets)
-            reset_pot = reset_object("pot", math.pi / 9)
 
         ground = Object(
             name="ground",
