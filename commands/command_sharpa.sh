@@ -138,6 +138,7 @@ replay() {
     --camera_names robot_pov_cam right_wrist_cam front_cam \
     --dataset_file "$1" --output_file "$2" --validate_success_rate \
     "${REGISTER[@]}" "${TARGET_ENV_ARGS[@]}" "${POSE_ARGS[@]}"
+  [[ -f "$2" ]] || fail "Replay exited without creating output: $2"
 }
 
 case "$STAGE" in

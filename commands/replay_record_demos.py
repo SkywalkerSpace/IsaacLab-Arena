@@ -49,6 +49,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import traceback
 from collections.abc import Callable
 from pathlib import Path
 
@@ -328,6 +329,7 @@ def main():  # noqa: C901
             remaining_args = string_to_callable(args_cli.external_callback, separator=".")()
         sys.argv = [sys.argv[0]] + list_intersection(hydra_args, remaining_args)
 
+        print(f"Opening replay input: {input_path}", flush=True)
         with contextlib.ExitStack() as stack:
             source = HDF5DatasetFileHandler()
             stack.callback(source.close)
@@ -362,6 +364,7 @@ def main():  # noqa: C901
                 validate_source(input_file, task, env_cfg.sim.dt * env_cfg.decimation)
             env_cfg.recorders = {}
             env_cfg.terminations = {}
+            print(f"Creating replay environment {task!r} for {len(indices)} episodes.", flush=True)
             env = gym.make(task, cfg=env_cfg).unwrapped
             stack.callback(env.close)
 
@@ -492,6 +495,10 @@ def main():  # noqa: C901
                 raise RuntimeError("No retargeted episodes succeeded. Inspect arm tracking before running Mimic or training.")
             if retarget and completed != len(indices):
                 raise RuntimeError("Retargeting was incomplete. The output contains only the completed episodes.")
+    except (Exception, SystemExit):
+        # Report replay errors before Kit shutdown can terminate the process.
+        traceback.print_exc()
+        raise
     finally:
         simulation_app.close()
 
