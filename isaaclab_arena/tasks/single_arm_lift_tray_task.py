@@ -20,7 +20,7 @@ from isaaclab.utils.math import quat_apply, quat_apply_inverse
 from isaaclab_arena.assets.object import Object
 from isaaclab_arena.embodiments.common.arm_mode import ArmMode
 from isaaclab_arena.metrics.metric_base import MetricBase
-from isaaclab_arena.metrics.object_moved import ObjectMovedRateMetric
+from isaaclab_arena.metrics.object_peak_speed_exceeded import ObjectPeakSpeedExceededRateMetric
 from isaaclab_arena.metrics.success_rate import SuccessRateMetric
 from isaaclab_arena.progress_tracking.completion_criteria import CompletionCriteria
 from isaaclab_arena.tasks.common.mimic_default_params import MIMIC_DATAGEN_CONFIG_DEFAULTS
@@ -186,7 +186,7 @@ class SingleArmLiftTrayTask(TaskBase):
         )
 
     def get_metrics(self) -> list[MetricBase]:
-        return [SuccessRateMetric(), ObjectMovedRateMetric(self.obj1)]
+        return [SuccessRateMetric(), ObjectPeakSpeedExceededRateMetric(self.obj1)]
 
     def get_viewer_cfg(self) -> ViewerCfg:
         return get_viewer_cfg_look_at_object(lookat_object=self.pot, offset=np.array([1.5, 1.5, 1.5]))

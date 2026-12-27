@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# export TASK_NAME=sharpa_one_arm_can_sort_random
+# export TASK_NAME=sharpa_one_arm_***
 # bash commands/command_sharpa.sh record --sharpa_arm aubo_i5
 # bash commands/command_sharpa.sh replay-recorded --task $TASK_NAME --sharpa_arm aubo_i5 
 # bash commands/command_sharpa.sh convert --task $TASK_NAME --sharpa_arm aubo_i5
