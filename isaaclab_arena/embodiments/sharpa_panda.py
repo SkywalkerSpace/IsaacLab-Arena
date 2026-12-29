@@ -39,6 +39,7 @@ from isaaclab_arena.utils.sharpa_one_arm_geometry import (
     HOME_PALM_XYZ_M,
     ROBOT_POV_FROM_HOME_PALM_XYZ_M,
     ROBOT_POV_RPY_DEG,
+    TABLE_SURFACE_Z_M,
     WRIST_FROM_PALM_XYZ_M,
     WRIST_RPY_DEG,
 )
@@ -177,10 +178,24 @@ class SharpaRightArmCameraCfg(ArenaCameraCfg):
     )
 
 
+@configclass
+class SharpaAuboI5RightArmCameraCfg(SharpaRightArmCameraCfg):
+    # View the shared task area from the side opposite the AUBO mount.
+    # In the world convention, +X is forward. Aim at (0.10, 0.40, TABLE_SURFACE_Z_M).
+    robot_pov_cam: CameraCfg = SharpaRightArmCameraCfg.robot_pov_cam.replace(
+        offset=CameraCfg.OffsetCfg(
+            pos=(-0.35, 0.40, TABLE_SURFACE_Z_M + 0.95),
+            rot=_rpy_deg_to_xyzw((0.0, math.degrees(math.atan2(0.95, 0.45)), 0.0)),
+            convention="world",
+        )
+    )
+
+
 class SharpaRightArm(EmbodimentBase):
     """A fixed-base arm with the canonical right Sharpa palm, fingers, and cameras."""
 
     default_arm_mode = ArmMode.SINGLE_ARM
+    camera_cfg_type = SharpaRightArmCameraCfg
     arm_joint_names: tuple[str, ...]
     stand_y = _PANDA_STAND_Y
     workspace_min = (-0.12, 0.08, 1.02)
@@ -191,7 +206,7 @@ class SharpaRightArm(EmbodimentBase):
     def __init__(self, enable_cameras: bool = False, enable_openxr: bool = False, enable_pose_control: bool = False):
         super().__init__(enable_cameras=enable_cameras)
         self.scene_config = self._make_scene_cfg()
-        self.camera_config = SharpaRightArmCameraCfg()
+        self.camera_config = self.camera_cfg_type()
         self.action_config = SharpaRightArmJointActionsCfg(right_joint_pos=_joint_action("right", self.arm_joint_names))
         self.observation_config = SharpaRightArmObservationsCfg()
         self.observation_config.policy.right_arm_joints = _joint_observation("right", list(self.arm_joint_names))
@@ -255,6 +270,7 @@ class SharpaAuboI5RightArm(SharpaRightArm):
     """One fixed-base AUBO i5 carrying a right Sharpa hand."""
 
     registry_name = "sharpa_aubo_i5_right_arm"
+    camera_cfg_type = SharpaAuboI5RightArmCameraCfg
     arm_joint_names = AUBO_I5_ARM_JOINT_NAMES
     pose_arm_speed_rad_s = min(_AUBO_I5_VELOCITY_LIMITS.values())
     xr_arm_speed_rad_s = _AUBO_I5_XR_TARGET_SPEED_RAD_S
