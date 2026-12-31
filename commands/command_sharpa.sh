@@ -9,6 +9,7 @@
 # bash commands/command_sharpa.sh replay-recorded --task $TASK_NAME --sharpa_arm aubo_i5 
 # bash commands/command_sharpa.sh convert --task $TASK_NAME --sharpa_arm aubo_i5
 
+# bash commands/command_sharpa.sh train-multitask --sharpa_arm aubo_i5 --task sharpa_one_arm_lift_tray --task sharpa_one_arm_can_sort_random 
 
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,12 +19,16 @@ usage() {
   printf '%s\n' \
     'Usage: bash commands/command_sharpa.sh STAGE [--task TASK] [--sharpa_arm panda|aubo_i5]' \
     'Stages: record, retarget, annotate, generate, replay-recorded, replay-generated,' \
-    '        convert, train, open-loop, serve, evaluate' \
+    '        convert, train, train-multitask, open-loop, serve, evaluate' \
+    'Multi-task: train-multitask --task TASK --task TASK [--task TASK ...]' \
+    '            [--dataset-weights WEIGHT ...] [--dry-run]' \
+    'Convert each task separately with the same arm and data source. Weights default to equal.' \
+    'Set MODEL_DIR when serving or evaluating the multi-task checkpoint (one task per evaluation).' \
     'Tasks (prefix sharpa_one_arm_): lift_tray (default), box_lid, can_sort_random,' \
     '        coffee, drawer_cleanup, pouring. TASK_NAME and LANGUAGE_INSTRUCTION can override defaults.' \
     'Panda is the default. Aubo i5 uses the repository right Sharpa USD unless AUBO_I5_SHARPA_USD is set.' \
     'Aubo i5 record uses a faster live XR target rate; pose replay keeps its original rate.' \
-    'Use the same task and arm for all stages. For cross-arm demos, also pass' \
+    'Use the same task and arm for all single-task stages. For cross-arm demos, also pass' \
     '  --source_sharpa_arm panda|aubo_i5 to each stage, and run retarget after record.' \
     'For lift_tray, record demos by placing obj1 first and then obj0.' \
     'DATA_SOURCE=recorded (default) uses replay-recorded; generated uses replay-generated after annotate and generate.' \
@@ -42,7 +47,7 @@ run_arena() {
   command -v "$python" >/dev/null || fail 'Select the Arena runtime via ARENA_PYTHON or .venv/bin/python.'
   "$python" "$@"
 }
-run_gr00t() { (cd "$GROOT_ROOT" && uv run python "$@"); }
+run_gr00t() { (cd "$GROOT_ROOT" && PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" uv run python "$@"); }
 
 arm_name() {
   case "$1" in
@@ -55,23 +60,42 @@ arm_name() {
 STAGE=${1:-help}
 case "$STAGE" in
   help|-h|--help) usage; exit 0 ;;
-  record|retarget|annotate|generate|replay-recorded|replay-generated|convert|train|open-loop|serve|evaluate) ;;
+  record|retarget|annotate|generate|replay-recorded|replay-generated|convert|train|train-multitask|open-loop|serve|evaluate) ;;
   *) usage; fail "Unknown stage: $STAGE" ;;
 esac
 shift
 TASK=${TASK_NAME:-sharpa_one_arm_lift_tray}
 ARM=panda
 SOURCE_ARM=
+TASKS=()
+DATASET_WEIGHTS=()
+DRY_RUN=0
 while (($#)); do
   case "$1" in
     --task|--sharpa_arm|--source_sharpa_arm)
       [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "$1 requires a value."
       case "$1" in
-        --task) TASK=$2 ;;
+        --task)
+          if [[ "$STAGE" == train-multitask ]]; then TASKS+=("$2"); else TASK=$2; fi
+          ;;
         --sharpa_arm) ARM=$2 ;;
         --source_sharpa_arm) SOURCE_ARM=$2 ;;
       esac
       shift 2
+      ;;
+    --dataset-weights)
+      [[ "$STAGE" == train-multitask ]] || fail "$1 is only supported by train-multitask."
+      [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "$1 requires weights."
+      shift
+      while [[ $# -gt 0 && "$1" != --* && "$1" != -h ]]; do
+        DATASET_WEIGHTS+=("$1")
+        shift
+      done
+      ;;
+    --dry-run)
+      [[ "$STAGE" == train-multitask ]] || fail "$1 is only supported by train-multitask."
+      DRY_RUN=1
+      shift
       ;;
     -h|--help) usage; exit 0 ;;
     *) fail "Unknown argument: $1" ;;
@@ -80,16 +104,17 @@ done
 ARM=$(arm_name "$ARM")
 SOURCE_ARM=$(arm_name "${SOURCE_ARM:-$ARM}")
 
-case "$TASK" in
-  sharpa_one_arm_lift_tray) DEFAULT_INSTRUCTION='Pick up both objects with the right hand and place them in the tray.' ;;
-  sharpa_one_arm_box_lid) DEFAULT_INSTRUCTION='Pick up the lid by its handle and place it on the box.' ;;
-  sharpa_one_arm_can_sort_random) DEFAULT_INSTRUCTION='Pick the can and put it in the box of the same color.' ;;
-  sharpa_one_arm_coffee) DEFAULT_INSTRUCTION='Insert the coffee pod into the coffee machine and close the lid.' ;;
-  sharpa_one_arm_drawer_cleanup) DEFAULT_INSTRUCTION='Pick up the cup and open the drawer, then put the cup in the drawer and close it.' ;;
-  sharpa_one_arm_pouring) DEFAULT_INSTRUCTION='Pick up the cup, pour the ball into the bowl, then pick up the bowl and place it on the tray.' ;;
-  *) fail "Unsupported single-arm task: $TASK" ;;
-esac
-INSTRUCTION=${LANGUAGE_INSTRUCTION:-$DEFAULT_INSTRUCTION}
+task_instruction() {
+  case "$1" in
+    sharpa_one_arm_lift_tray) printf '%s\n' 'Pick up both objects with the right hand and place them in the tray.' ;;
+    sharpa_one_arm_box_lid) printf '%s\n' 'Pick up the lid by its handle and place it on the box.' ;;
+    sharpa_one_arm_can_sort_random) printf '%s\n' 'Pick the can and put it in the box of the same color.' ;;
+    sharpa_one_arm_coffee) printf '%s\n' 'Insert the coffee pod into the coffee machine and close the lid.' ;;
+    sharpa_one_arm_drawer_cleanup) printf '%s\n' 'Pick up the cup and open the drawer, then put the cup in the drawer and close it.' ;;
+    sharpa_one_arm_pouring) printf '%s\n' 'Pick up the cup, pour the ball into the bowl, then pick up the bowl and place it on the tray.' ;;
+    *) fail "Unsupported single-arm task: $1" ;;
+  esac
+}
 LAB_ROOT=${LAB_ROOT:-"$ROOT/submodules/IsaacLab"}
 GROOT_ROOT=${GROOT_ROOT:-"$ROOT/submodules/Isaac-GR00T"}
 RECORDED_COUNT=${RECORDED_COUNT:-200}
@@ -98,29 +123,36 @@ DATA_SOURCE=${DATA_SOURCE:-recorded}
 PORT=${PORT:-5555}
 SEED=${SEED:-42}
 EVAL_SEED=${EVAL_SEED:-7}
-SOURCE_STEM="${TASK}_${SOURCE_ARM}"
-WORK_STEM=$SOURCE_STEM
-RECORDED="datasets/${SOURCE_STEM}_recorded_${RECORDED_COUNT}.hdf5"
-TARGET_RECORDED=$RECORDED
-if [[ "$ARM" != "$SOURCE_ARM" ]]; then
-  WORK_STEM="${SOURCE_STEM}_to_${ARM}"
-  TARGET_RECORDED="datasets/${WORK_STEM}_retargeted_${RECORDED_COUNT}.hdf5"
-fi
-ANNOTATED="datasets/${WORK_STEM}_annotated_${RECORDED_COUNT}.hdf5"
-GENERATED="datasets/${WORK_STEM}_generated_${RECORDED_COUNT}_${GENERATED_COUNT}.hdf5"
-RECORDED_REPLAY="${TARGET_RECORDED%.hdf5}_joint_3cam_replay.hdf5"
-GENERATED_REPLAY="${GENERATED%.hdf5}_joint_3cam_replay.hdf5"
-case "$DATA_SOURCE" in
-  recorded) INPUT_REPLAY=$RECORDED_REPLAY ;;
-  generated) INPUT_REPLAY=$GENERATED_REPLAY ;;
-  *) fail 'DATA_SOURCE must be recorded or generated.' ;;
-esac
-DATASET="$ROOT/${INPUT_REPLAY%.hdf5}/lerobot"
-REPLAY_FILENAME=${INPUT_REPLAY##*/}
-MODEL_DIR=${MODEL_DIR:-"$ROOT/models/${REPLAY_FILENAME%.hdf5}"}
+set_dataset_paths() {
+  local source_stem="${1}_${SOURCE_ARM}" work_stem
+  work_stem=$source_stem
+  RECORDED="datasets/${source_stem}_recorded_${RECORDED_COUNT}.hdf5"
+  TARGET_RECORDED=$RECORDED
+  if [[ "$ARM" != "$SOURCE_ARM" ]]; then
+    work_stem="${source_stem}_to_${ARM}"
+    TARGET_RECORDED="datasets/${work_stem}_retargeted_${RECORDED_COUNT}.hdf5"
+  fi
+  ANNOTATED="datasets/${work_stem}_annotated_${RECORDED_COUNT}.hdf5"
+  GENERATED="datasets/${work_stem}_generated_${RECORDED_COUNT}_${GENERATED_COUNT}.hdf5"
+  RECORDED_REPLAY="${TARGET_RECORDED%.hdf5}_joint_3cam_replay.hdf5"
+  GENERATED_REPLAY="${GENERATED%.hdf5}_joint_3cam_replay.hdf5"
+  case "$DATA_SOURCE" in
+    recorded) INPUT_REPLAY=$RECORDED_REPLAY ;;
+    generated) INPUT_REPLAY=$GENERATED_REPLAY ;;
+    *) fail 'DATA_SOURCE must be recorded or generated.' ;;
+  esac
+  DATASET="$ROOT/${INPUT_REPLAY%.hdf5}/lerobot"
+  REPLAY_FILENAME=${INPUT_REPLAY##*/}
+}
 BASE_MODEL=${BASE_MODEL:-nvidia/GR00T-N1.6-3B}
 MAX_STEPS=${MAX_STEPS:-50000}
-CHECKPOINT=${CHECKPOINT:-"$MODEL_DIR/checkpoint-$MAX_STEPS"}
+if [[ "$STAGE" != train-multitask ]]; then
+  DEFAULT_INSTRUCTION=$(task_instruction "$TASK")
+  INSTRUCTION=${LANGUAGE_INSTRUCTION:-$DEFAULT_INSTRUCTION}
+  set_dataset_paths "$TASK"
+  MODEL_DIR=${MODEL_DIR:-"$ROOT/models/${REPLAY_FILENAME%.hdf5}"}
+  CHECKPOINT=${CHECKPOINT:-"$MODEL_DIR/checkpoint-$MAX_STEPS"}
+fi
 # The modality keys are shared; the conversion YAML and rollout policy carry arm-specific joint dimensions.
 MODALITY="$ROOT/isaaclab_arena_gr00t/embodiments/sharpa_panda/sharpa_panda_right_arm_data_config.py"
 DATASET_CFG="isaaclab_arena_gr00t/lerobot/config/sharpa_${ARM}_right_arm_config.yaml"
@@ -143,6 +175,27 @@ replay() {
     --dataset_file "$1" --output_file "$2" --validate_success_rate \
     "${REGISTER[@]}" "${TARGET_ENV_ARGS[@]}" "${POSE_ARGS[@]}"
   [[ -f "$2" ]] || fail "Replay exited without creating output: $2"
+}
+
+set_finetune_args() {
+  finetune_args=(
+    --output-dir "$MODEL_DIR" --modality-config-path "$MODALITY"
+    --embodiment-tag NEW_EMBODIMENT --base-model-path "$BASE_MODEL"
+    --num-gpus 1 --global-batch-size "${GLOBAL_BATCH_SIZE:-16}"
+    --gradient-accumulation-steps "${GRAD_ACCUM:-1}" --max-steps "$MAX_STEPS"
+    --save-steps "${SAVE_STEPS:-10000}" --save-total-limit 2 --dataloader-num-workers "${DATALOADER_WORKERS:-4}"
+    --no-tune-llm --no-tune-visual --tune-projector --tune-diffusion-model
+    --color-jitter-params brightness 0.3 contrast 0.4 saturation 0.5 hue 0.08
+  )
+  case "${SAVE_TRAINABLE_ONLY:-1}" in
+    1)
+      [[ -f "$GROOT_ROOT/gr00t/utils/trainable_checkpoint.py" ]] ||
+        fail 'Apply commands/gr00t_trainable_checkpoint.patch before training, or set SAVE_TRAINABLE_ONLY=0.'
+      finetune_args+=(--save-trainable-only)
+      ;;
+    0) ;;
+    *) fail 'SAVE_TRAINABLE_ONLY must be 0 or 1.' ;;
+  esac
 }
 
 case "$STAGE" in
@@ -208,24 +261,32 @@ if count == 0 or status not in (0, count % 256):
     require_file "$DATASET/meta/info.json"
     require_new "$MODEL_DIR"
     require_file "$GROOT_ROOT/gr00t/experiment/launch_finetune.py"
-    checkpoint_args=()
-    case "${SAVE_TRAINABLE_ONLY:-1}" in
-      1)
-        [[ -f "$GROOT_ROOT/gr00t/utils/trainable_checkpoint.py" ]] ||
-          fail 'Apply commands/gr00t_trainable_checkpoint.patch before training, or set SAVE_TRAINABLE_ONLY=0.'
-        checkpoint_args+=(--save-trainable-only)
-        ;;
-      0) ;;
-      *) fail 'SAVE_TRAINABLE_ONLY must be 0 or 1.' ;;
-    esac
-    run_gr00t gr00t/experiment/launch_finetune.py --dataset-path "$DATASET" --output-dir "$MODEL_DIR" \
-      --modality-config-path "$MODALITY" --embodiment-tag NEW_EMBODIMENT --base-model-path "$BASE_MODEL" \
-      --num-gpus 1 --global-batch-size "${GLOBAL_BATCH_SIZE:-16}" \
-      --gradient-accumulation-steps "${GRAD_ACCUM:-1}" --max-steps "$MAX_STEPS" \
-      --save-steps "${SAVE_STEPS:-10000}" --save-total-limit 2 --dataloader-num-workers "${DATALOADER_WORKERS:-4}" \
-      --no-tune-llm --no-tune-visual --tune-projector --tune-diffusion-model \
-      ${checkpoint_args[@]+"${checkpoint_args[@]}"} \
-      --color-jitter-params brightness 0.3 contrast 0.4 saturation 0.5 hue 0.08
+    set_finetune_args
+    run_gr00t gr00t/experiment/launch_finetune.py --dataset-path "$DATASET" "${finetune_args[@]}"
+    ;;
+  train-multitask)
+    [[ -n "${TASKS[1]:-}" ]] || fail 'train-multitask requires at least two --task arguments.'
+    dataset_paths=()
+    model_stem=sharpa_one_arm
+    for task in "${TASKS[@]}"; do
+      task_instruction "$task" >/dev/null
+      set_dataset_paths "$task"
+      dataset_paths+=("$DATASET")
+      model_stem+="_${task#sharpa_one_arm_}"
+    done
+    for dataset in "${dataset_paths[@]}"; do require_file "$dataset/meta/info.json"; done
+    arm_stem=$SOURCE_ARM
+    if [[ "$ARM" != "$SOURCE_ARM" ]]; then arm_stem+="_to_${ARM}"; fi
+    data_stem="${DATA_SOURCE}_${RECORDED_COUNT}"
+    if [[ "$DATA_SOURCE" == generated ]]; then data_stem+="_${GENERATED_COUNT}"; fi
+    MODEL_DIR=${MODEL_DIR:-"models/${model_stem}_${arm_stem}_${data_stem}_multitask"}
+    if [[ "$MODEL_DIR" != /* ]]; then MODEL_DIR="$ROOT/$MODEL_DIR"; fi
+    if [[ "$DRY_RUN" == 0 ]]; then require_new "$MODEL_DIR"; fi
+    require_file "$GROOT_ROOT/gr00t/experiment/launch_finetune.py"
+    set_finetune_args
+    if [[ -n "${DATASET_WEIGHTS[0]+set}" ]]; then finetune_args+=(--dataset-weights "${DATASET_WEIGHTS[@]}"); fi
+    if [[ "$DRY_RUN" == 1 ]]; then finetune_args+=(--dry-run); fi
+    run_gr00t "$ROOT/commands/launch_finetune_multitask.py" --dataset-paths "${dataset_paths[@]}" "${finetune_args[@]}"
     ;;
   open-loop)
     eval_dataset=${OPEN_LOOP_DATASET:-$DATASET}
