@@ -138,14 +138,20 @@ def _rpy_deg_to_xyzw(rpy_deg: tuple[float, ...]) -> tuple[float, ...]:
     return tuple(Rotation.from_euler("xyz", rpy_deg, degrees=True).as_quat().tolist())
 
 
-@configclass
-class SharpaRightArmCameraCfg(ArenaCameraCfg):
-    robot_pov_cam = CameraCfg(
+def _make_robot_pov_camera(offset: CameraCfg.OffsetCfg) -> CameraCfg:
+    return CameraCfg(
         prim_path="{ENV_REGEX_NS}/RobotPovCam",
         height=512,
         width=512,
         data_types=["rgb"],
         spawn=sim_utils.PinholeCameraCfg(focal_length=18.15, clipping_range=(0.05, 5.0)),
+        offset=offset,
+    )
+
+
+@configclass
+class SharpaRightArmCameraCfg(ArenaCameraCfg):
+    robot_pov_cam: CameraCfg = _make_robot_pov_camera(
         offset=CameraCfg.OffsetCfg(
             pos=_home_relative_camera_position(ROBOT_POV_FROM_HOME_PALM_XYZ_M),
             rot=_rpy_deg_to_xyzw(ROBOT_POV_RPY_DEG),
@@ -182,7 +188,7 @@ class SharpaRightArmCameraCfg(ArenaCameraCfg):
 class SharpaAuboI5RightArmCameraCfg(SharpaRightArmCameraCfg):
     # View the shared task area from the side opposite the AUBO mount.
     # In the world convention, +X is forward. Aim at (0.10, 0.40, TABLE_SURFACE_Z_M).
-    robot_pov_cam: CameraCfg = SharpaRightArmCameraCfg.robot_pov_cam.replace(
+    robot_pov_cam: CameraCfg = _make_robot_pov_camera(
         offset=CameraCfg.OffsetCfg(
             pos=(-0.35, 0.40, TABLE_SURFACE_Z_M + 0.95),
             rot=_rpy_deg_to_xyzw((0.0, math.degrees(math.atan2(0.95, 0.45)), 0.0)),
