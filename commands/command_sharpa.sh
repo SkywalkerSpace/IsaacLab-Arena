@@ -9,7 +9,7 @@
 # bash commands/command_sharpa.sh replay-recorded --task $TASK_NAME --sharpa_arm aubo_i5 
 # bash commands/command_sharpa.sh convert --task $TASK_NAME --sharpa_arm aubo_i5
 
-# bash commands/command_sharpa.sh train-multitask --sharpa_arm aubo_i5 --task sharpa_one_arm_lift_tray --task sharpa_one_arm_can_sort_random 
+# CUDA_VISIBLE_DEVICES=3 bash commands/command_sharpa.sh train-multitask --sharpa_arm aubo_i5 --task sharpa_one_arm_lift_tray --task sharpa_one_arm_can_sort_random 
 
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

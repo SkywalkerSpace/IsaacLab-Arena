@@ -1,4 +1,5 @@
 diff --git a/gr00t/model/modules/eagle_backbone.py b/gr00t/model/modules/eagle_backbone.py
+index 6424dda..1f9128b 100755
 --- a/gr00t/model/modules/eagle_backbone.py
 +++ b/gr00t/model/modules/eagle_backbone.py
 @@ -72,7 +72,8 @@ class EagleBackbone(nn.Module):

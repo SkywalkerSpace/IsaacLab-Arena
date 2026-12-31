@@ -56,12 +56,12 @@ git -C submodules/Isaac-GR00T apply --reverse --check ../../commands/server-clie
 
 ## GR00T 精简 checkpoint
 
-[gr00t_trainable_checkpoint.patch](gr00t_trainable_checkpoint.patch) 适用于仓库固定的 Isaac-GR00T 版本。先在训练机和推理机初始化子模块，再从 **IsaacLab-Arena 仓库根目录**检查和应用：
+[gr00t_trainable_checkpoint.patch](gr00t_trainable_checkpoint.patch) 和 [freeze_gr00t_llm.patch](freeze_gr00t_llm.patch) 以本地 `Isaac-GR00T-e29d8f` 为基准，保留其中自定义的 `create_optimizer()`。从 **IsaacLab-Arena 仓库根目录**检查和应用；若两个目录不相邻，请设置 `GROOT_ROOT` 为实际路径：
 
 ```bash
-git submodule update --init submodules/Isaac-GR00T
-git -C submodules/Isaac-GR00T apply --check ../../commands/gr00t_trainable_checkpoint.patch &&
-  git -C submodules/Isaac-GR00T apply ../../commands/gr00t_trainable_checkpoint.patch
+export GROOT_ROOT="${GROOT_ROOT:-$(cd ../Isaac-GR00T-e29d8f && pwd)}"
+git -C "$GROOT_ROOT" apply --check "$PWD/commands/gr00t_trainable_checkpoint.patch" &&
+  git -C "$GROOT_ROOT" apply "$PWD/commands/gr00t_trainable_checkpoint.patch"
 ```
 
 - `bash commands/command_sharpa.sh train` 默认启用精简保存。训练仍加载完整模型，但定期 checkpoint 和最终模型的权重只保存 `requires_grad=True` 的参数及持久化 buffer。处理器配置、数据统计和定期 checkpoint 的优化器及训练状态仍会保留。
