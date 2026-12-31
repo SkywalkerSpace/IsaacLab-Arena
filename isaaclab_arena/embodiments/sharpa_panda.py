@@ -39,7 +39,6 @@ from isaaclab_arena.utils.sharpa_one_arm_geometry import (
     HOME_PALM_XYZ_M,
     ROBOT_POV_FROM_HOME_PALM_XYZ_M,
     ROBOT_POV_RPY_DEG,
-    TABLE_SURFACE_Z_M,
     WRIST_FROM_PALM_XYZ_M,
     WRIST_RPY_DEG,
 )
@@ -186,12 +185,10 @@ class SharpaRightArmCameraCfg(ArenaCameraCfg):
 
 @configclass
 class SharpaAuboI5RightArmCameraCfg(SharpaRightArmCameraCfg):
-    # View the shared task area from the side opposite the AUBO mount.
-    # In the world convention, +X is forward. Aim at (0.10, 0.40, TABLE_SURFACE_Z_M).
     robot_pov_cam: CameraCfg = _make_robot_pov_camera(
         offset=CameraCfg.OffsetCfg(
-            pos=(-0.35, 0.40, TABLE_SURFACE_Z_M + 0.95),
-            rot=_rpy_deg_to_xyzw((0.0, math.degrees(math.atan2(0.95, 0.45)), 0.0)),
+            pos=_home_relative_camera_position(ROBOT_POV_FROM_HOME_PALM_XYZ_M),
+            rot=_rpy_deg_to_xyzw(ROBOT_POV_RPY_DEG),
             convention="world",
         )
     )
