@@ -362,4 +362,7 @@ def configure_sharpa_right_arm_env(
         env_cfg.demo_recorder_config = recorder_cfg
         if isinstance(env_cfg, IsaacArenaManagerBasedMimicEnvCfg) and env_cfg.mimic_recorder_config is None:
             env_cfg.mimic_recorder_config = recorder_cfg.copy()
-    return set_control_rate_50hz(env_cfg)
+    env_cfg = set_control_rate_50hz(env_cfg)
+    # Render once per control step, after its last physics substep.
+    env_cfg.sim.render_interval = env_cfg.decimation
+    return env_cfg
