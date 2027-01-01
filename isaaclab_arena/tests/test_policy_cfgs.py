@@ -6,15 +6,20 @@
 """Verify the typed policy configuration contract."""
 
 import argparse
-import torch
 from dataclasses import dataclass
 
 import pytest
+import torch
 
 import isaaclab_arena.assets.register as policy_registration
 from isaaclab_arena.assets.registries import PolicyRegistry
 from isaaclab_arena.cli.isaaclab_arena_cli import get_isaaclab_arena_cli_parser
-from isaaclab_arena.evaluation.policy_runner_cli import add_policy_cli_args, build_policy_from_cli, policy_cfg_from_cli
+from isaaclab_arena.evaluation.policy_runner_cli import (
+    add_policy_cli_args,
+    add_policy_runner_arguments,
+    build_policy_from_cli,
+    policy_cfg_from_cli,
+)
 from isaaclab_arena.policy.policy_base import PolicyBase, PolicyCfg
 from isaaclab_arena.policy.replay_action_policy import ReplayActionPolicy, ReplayActionPolicyCfg
 from isaaclab_arena.policy.rsl_rl_action_policy import RslRlActionPolicy, RslRlActionPolicyCfg
@@ -46,6 +51,7 @@ def test_policy_registration_resolves_policy_from_concrete_config():
 @dataclass
 class _ExamplePolicyCfg(PolicyCfg):
     value: int = 1
+    language_instruction: str | None = None
 
 
 class _ExamplePolicy(PolicyBase[_ExamplePolicyCfg]):
@@ -58,6 +64,7 @@ class _ExamplePolicy(PolicyBase[_ExamplePolicyCfg]):
 def _policy_parser(policy_type: type[PolicyBase]) -> argparse.ArgumentParser:
     """Create the shared runner parser and add one policy's generated flags."""
     parser = get_isaaclab_arena_cli_parser()
+    add_policy_runner_arguments(parser)
     return add_policy_cli_args(parser, policy_type)
 
 
@@ -108,6 +115,17 @@ def test_policy_cli_builds_registered_cfg(monkeypatch):
     policy = build_policy_from_cli(_ExamplePolicy, args_cli)
 
     assert policy.config == _ExamplePolicyCfg(value=2)
+
+
+def test_policy_cli_reuses_runner_language_instruction(monkeypatch):
+    """Pass the runner's language instruction to a policy config without registering it twice."""
+    monkeypatch.setattr(PolicyRegistry, "get_policy_cfg_type", lambda self, policy_type: _ExamplePolicyCfg)
+    parser = _policy_parser(_ExamplePolicy)
+    instruction = "Pick up the lid by its handle."
+    args_cli = parser.parse_args(["--language_instruction", instruction])
+
+    assert args_cli.language_instruction == instruction
+    assert policy_cfg_from_cli(_ExamplePolicy, args_cli).language_instruction == instruction
 
 
 def test_shared_policy_cli_default_must_match_cfg():

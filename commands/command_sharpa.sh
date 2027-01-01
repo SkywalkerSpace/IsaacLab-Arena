@@ -5,11 +5,17 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # export TASK_NAME=sharpa_one_arm_***
+# export LANGUAGE_INSTRUCTION=
+
 # bash commands/command_sharpa.sh record --sharpa_arm aubo_i5
 # bash commands/command_sharpa.sh replay-recorded --task $TASK_NAME --sharpa_arm aubo_i5 
 # bash commands/command_sharpa.sh convert --task $TASK_NAME --sharpa_arm aubo_i5
 
-# CUDA_VISIBLE_DEVICES=3 bash commands/command_sharpa.sh train-multitask --sharpa_arm aubo_i5 --task sharpa_one_arm_lift_tray --task sharpa_one_arm_can_sort_random 
+# CUDA_VISIBLE_DEVICES=3 GROOT_ROOT=/home/mayuhang/IsaacLab-Arena/submodules/Isaac-GR00T BASE_MODEL=/home/mayuhang/models/GR00T-N1.6-3B bash commands/command_sharpa.sh train-multitask --sharpa_arm aubo_i5 --task sharpa_one_arm_lift_tray --task sharpa_one_arm_can_sort_random 
+
+# CUDA_VISIBLE_DEVICES=3 CHECKPOINT=/home/mayuhang/IsaacLab-Arena/models/sharpa_one_arm_lift_tray_can_sort_random_aubo_i5_recorded_200_multitask/checkpoint-50000/ bash commands/command_sharpa.sh serve --sharpa_arm aubo_i5 
+# CUDA_VISIBLE_DEVICES=3 bash commands/command_sharpa.sh evaluate --task "$TASK_NAME" --sharpa_arm aubo_i5
+
 
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -305,8 +311,9 @@ if count == 0 or status not in (0, count % 256):
     run_arena isaaclab_arena/evaluation/policy_runner.py --device cpu --viz none --enable_cameras \
       --policy_type "isaaclab_arena_gr00t.policy.sharpa_gr00t_policy.${POLICY_CLASS}" \
       --remote_host 127.0.0.1 --remote_port "$PORT" --action_chunk_length "${ACTION_CHUNK_LENGTH:-16}" \
-      --language_instruction "$INSTRUCTION" --num_envs 1 --num_episodes "${EVAL_EPISODES:-3}" \
-      --record_camera_video --record_actions --no-action_smoothing \
+      --language_instruction "$INSTRUCTION" --num_envs 1 --num_episodes "${EVAL_EPISODES:-50}" \
+      --record_camera_video \
       "$TASK" "${TARGET_ENV_ARGS[@]}" --control_mode joint --randomization_seed "$EVAL_SEED"
     ;;
+    # --record_actions --no-action_smoothing
 esac
