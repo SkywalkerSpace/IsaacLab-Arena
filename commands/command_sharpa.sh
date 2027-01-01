@@ -13,7 +13,7 @@
 
 # CUDA_VISIBLE_DEVICES=3 GROOT_ROOT=/home/mayuhang/IsaacLab-Arena/submodules/Isaac-GR00T BASE_MODEL=/home/mayuhang/models/GR00T-N1.6-3B bash commands/command_sharpa.sh train-multitask --sharpa_arm aubo_i5 --task sharpa_one_arm_lift_tray --task sharpa_one_arm_can_sort_random 
 
-# CUDA_VISIBLE_DEVICES=3 CHECKPOINT=/home/mayuhang/IsaacLab-Arena/models/sharpa_one_arm_lift_tray_can_sort_random_aubo_i5_recorded_200_multitask/checkpoint-50000/ bash commands/command_sharpa.sh serve --sharpa_arm aubo_i5 
+# CUDA_VISIBLE_DEVICES=3 CHECKPOINT=/home/mayuhang/IsaacLab-Arena/models/sharpa_one_arm_lift_tray_can_sort_random_aubo_i5_recorded_200_multitask/checkpoint-100000/ bash commands/command_sharpa.sh serve --sharpa_arm aubo_i5
 # CUDA_VISIBLE_DEVICES=3 bash commands/command_sharpa.sh evaluate --task "$TASK_NAME" --sharpa_arm aubo_i5
 
 
@@ -28,6 +28,7 @@ usage() {
     '        convert, train, train-multitask, open-loop, serve, evaluate' \
     'Multi-task: train-multitask --task TASK --task TASK [--task TASK ...]' \
     '            [--dataset-weights WEIGHT ...] [--dry-run]' \
+    'Multi-task max steps default to 50000 per task; MAX_STEPS overrides the total.' \
     'Convert each task separately with the same arm and data source. Weights default to equal.' \
     'Set MODEL_DIR when serving or evaluating the multi-task checkpoint (one task per evaluation).' \
     'Tasks (prefix sharpa_one_arm_): lift_tray (default), box_lid, can_sort_random,' \
@@ -151,8 +152,8 @@ set_dataset_paths() {
   REPLAY_FILENAME=${INPUT_REPLAY##*/}
 }
 BASE_MODEL=${BASE_MODEL:-nvidia/GR00T-N1.6-3B}
-MAX_STEPS=${MAX_STEPS:-50000}
 if [[ "$STAGE" != train-multitask ]]; then
+  MAX_STEPS=${MAX_STEPS:-50000}
   DEFAULT_INSTRUCTION=$(task_instruction "$TASK")
   INSTRUCTION=${LANGUAGE_INSTRUCTION:-$DEFAULT_INSTRUCTION}
   set_dataset_paths "$TASK"
@@ -272,6 +273,7 @@ if count == 0 or status not in (0, count % 256):
     ;;
   train-multitask)
     [[ -n "${TASKS[1]:-}" ]] || fail 'train-multitask requires at least two --task arguments.'
+    MAX_STEPS=${MAX_STEPS:-$((50000 * ${#TASKS[@]}))}
     dataset_paths=()
     model_stem=sharpa_one_arm
     for task in "${TASKS[@]}"; do
