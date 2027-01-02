@@ -180,6 +180,32 @@ def test_video_files_written_on_termination(tmp_path):
             assert os.path.join(str(tmp_path), f"robot-cam-env0-{cam}-episode-0.mp4") in finalised
 
 
+def test_completed_camera_videos_use_the_outcome_from_the_finishing_step(tmp_path):
+    """Label each finished env's cameras, including timeouts, using its recorded outcome."""
+    env = _make_env()
+    with _patched_writers():
+        recorder = CameraObsVideoRecorder(env, video_folder=str(tmp_path))
+        _configure_step(env, n_envs=3)
+        recorder.step(None)
+
+        # Env 0 succeeds, env 1 times out without success, and env 2 has no success criterion.
+        env._step_return = (
+            {},
+            None,
+            torch.tensor([True, False, True]),
+            torch.tensor([False, True, False]),
+            {"completed_episode_success": {0: True, 1: False}},
+        )
+        recorder.step(None)
+        recorder.close()
+
+    assert {path.name for path in tmp_path.glob("*.mp4")} == {
+        f"robot-cam-env{env_id}-{cam}-episode-0{suffix}.mp4"
+        for env_id, suffix in enumerate(("-success", "-failure", ""))
+        for cam in CAMERAS
+    }
+
+
 def test_frames_are_streamed_not_buffered(tmp_path):
     """Every frame reaches the encoder as it arrives, and no frame list is retained."""
     env = _make_env()

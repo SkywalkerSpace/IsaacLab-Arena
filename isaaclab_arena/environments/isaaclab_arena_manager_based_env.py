@@ -61,6 +61,7 @@ class IsaacLabArenaManagerBasedRLEnv(ManagerBasedRLEnv):
             # Bind so run-time variation draws can be attributed to the current episode index.
             variation_recorder.bind_env(self)
         self._episode_indices: dict[int, int] = {}
+        self._completed_episode_success: dict[int, bool] = {}
         self._episode_limit: int | None = None
         self._started_episode_count = 0
         self._completed_episode_count = 0
@@ -190,6 +191,7 @@ class IsaacLabArenaManagerBasedRLEnv(ManagerBasedRLEnv):
     def step(self, action: torch.Tensor) -> VecEnvStepReturn:
         """Step all environments and report completions only for assigned episodes."""
         active_before_step = self._active_episode_mask.clone()
+        self._completed_episode_success = {}
         self._reset_env_ids = self._reset_env_ids[:0]
         num_rerenders_on_reset = self.cfg.num_rerenders_on_reset
         # Avoid reset renders triggered by idle environments once all episodes have been assigned.
@@ -200,6 +202,7 @@ class IsaacLabArenaManagerBasedRLEnv(ManagerBasedRLEnv):
         finally:
             self.cfg.num_rerenders_on_reset = num_rerenders_on_reset
         # Report an episode's completion even if its environment became inactive during this step.
+        extras["completed_episode_success"] = self._completed_episode_success
         return observations, rewards, terminated & active_before_step, truncated & active_before_step, extras
 
     def _reset_idx(self, env_ids: Sequence[int] | torch.Tensor | slice) -> None:
@@ -209,7 +212,11 @@ class IsaacLabArenaManagerBasedRLEnv(ManagerBasedRLEnv):
         if len(finishing_env_ids) > 0:
             # Record the JSONL result with the finishing episode's index
             # before starting any replacements.
-            self.episode_recorder_manager.record_pre_reset(finishing_env_ids)
+            records = self.episode_recorder_manager.record_pre_reset(finishing_env_ids)
+            for env_id, record in records.items():
+                success = record.get("success")
+                if isinstance(success, bool):
+                    self._completed_episode_success[env_id] = success
             # Release variation samples for the finishing episode to avoid keeping them in memory until the full run completes.
             if self._variation_recorder is not None:
                 for env_id in finishing_env_ids.tolist():

@@ -53,6 +53,22 @@ def test_episode_video_filename_roundtrip_no_rebuild():
     )
 
 
+def test_report_links_videos_with_outcome_suffixes(tmp_path):
+    video_names = _write_run(tmp_path, "observations", cameras=("wrist_cam",))
+    run_dir = tmp_path / "observations"
+    labeled_names = []
+    for name, outcome in zip(video_names, ("success", "failure"), strict=True):
+        labeled_name = f"{name.removesuffix('.mp4')}-{outcome}.mp4"
+        (run_dir / name).rename(run_dir / labeled_name)
+        labeled_names.append(labeled_name)
+
+    build_report(tmp_path)
+    pages = list((tmp_path / "report").glob("job_*.html"))
+    assert len(pages) == 1
+    text = pages[0].read_text()
+    assert all(name in text for name in labeled_names)
+
+
 def test_unique_slugs_deduplicates_names_with_the_same_safe_form():
     slugs = unique_slugs(["my run", "my+run"])
 

@@ -21,7 +21,8 @@ EPISODE_RESULTS_FILENAME_PATTERN = re.compile(
 
 # Matches CameraObsVideoRecorder filenames without importing that module's torch/moviepy deps.
 EPISODE_VIDEO_FILENAME_PATTERN = re.compile(
-    r"^(?P<prefix>.+?)(?:-rebuild(?P<rebuild>\d+))?-env(?P<env>\d+)-(?P<camera>.+)-episode-(?P<episode>\d+)\.mp4$"
+    r"^(?P<prefix>.+?)(?:-rebuild(?P<rebuild>\d+))?-env(?P<env>\d+)-(?P<camera>.+)-episode-(?P<episode>\d+)"
+    r"(?:-(?:success|failure))?\.mp4$"
 )
 
 

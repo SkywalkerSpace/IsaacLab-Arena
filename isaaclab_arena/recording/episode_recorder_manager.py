@@ -77,14 +77,13 @@ class EpisodeRecorderManager(ManagerBase):
         path.write_text("", encoding="utf-8")
         self._output_path = path
 
-    def record_pre_reset(self, env_ids: Sequence[int] | torch.Tensor | None) -> None:
-        """Record one record per finished episode.
-
-        This function fires each recording terms' function and merges the results into a single record.
+    def record_pre_reset(self, env_ids: Sequence[int] | torch.Tensor | None) -> dict[int, dict[str, Any]]:
+        """Record and return each finished episode's results, keyed by environment ID.
 
         Args:
             env_ids: The env ids being reset (tensor, sequence, or ``None`` for all envs).
         """
+        records = {}
         for env_id in self._env_ids_to_list(env_ids):
             # The manager stamps the job name; terms add the per-episode fields.
             record: dict[str, Any] = {
@@ -101,6 +100,8 @@ class EpisodeRecorderManager(ManagerBase):
                 self._assert_json_serializable(term_name, fields)
                 record.update(fields)
             self._append_record(record)
+            records[env_id] = record
+        return records
 
     def _append_record(self, record: dict[str, Any]) -> None:
         """Append one record to the output JSONL (one object per line); no-op if no path was set."""

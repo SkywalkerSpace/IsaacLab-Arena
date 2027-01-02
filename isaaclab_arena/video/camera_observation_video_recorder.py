@@ -10,7 +10,8 @@ the file is finalised when that episode terminates or truncates, so each
 output file corresponds to exactly one complete episode. Partial episodes cut off by
 ``num_steps`` are deleted on ``close()``.
 
-Output filename: ``<name_prefix>-env<N>-<camera_name>-episode-<E>.mp4``
+Output filename: ``<name_prefix>-env<N>-<camera_name>-episode-<E>-<success|failure>.mp4``.
+The outcome suffix is omitted when the task does not report success.
 
 policy_runner.py wraps the env with this alongside ``RecordVideo`` so
 the kit viewport mp4 (third-person scene view) and the embodiment-
@@ -26,20 +27,15 @@ from __future__ import annotations
 import gymnasium as gym
 import numpy as np
 import os
-import re
 import torch
 from dataclasses import dataclass, fields
 
 from moviepy.video.io.ffmpeg_writer import FFMPEG_VideoWriter
 
+from isaaclab_arena.evaluation.episode_results_files import EPISODE_VIDEO_FILENAME_PATTERN
 from isaaclab_arena.utils.timer import Timer
 
 CAMERA_OBS_GROUP_KEY = "camera_obs"
-
-# Regular expression to parse the filename of an episode video.
-_EPISODE_VIDEO_FILENAME_PATTERN = re.compile(
-    r"^(?P<prefix>.+?)(?:-rebuild(?P<rebuild>\d+))?-env(?P<env>\d+)-(?P<camera>.+)-episode-(?P<episode>\d+)\.mp4$"
-)
 
 
 @dataclass
@@ -61,7 +57,7 @@ def format_episode_video_filename(name_prefix: str, env_index: int, camera_name:
 
 def parse_episode_video_filename(filename: str) -> ParsedEpisodeVideoName | None:
     """Parse a recorder mp4 filename, or return ``None`` if it does not match the recorder's format."""
-    match = _EPISODE_VIDEO_FILENAME_PATTERN.match(filename)
+    match = EPISODE_VIDEO_FILENAME_PATTERN.match(filename)
     if match is None:
         return None
     rebuild = match.group("rebuild")
@@ -151,16 +147,15 @@ class CameraObsVideoRecorder(gym.Wrapper):
 
     def step(self, action):
         result = self.env.step(action)
-        obs, _, terminated, truncated, _ = result
+        obs, _, terminated, truncated, info = result
         cam_obs = obs.get(CAMERA_OBS_GROUP_KEY, {}) if isinstance(obs, dict) else {}
+        completed_episode_mask = terminated | truncated
 
         if cam_obs:
             n_envs = next(iter(cam_obs.values())).shape[0]
 
             # Skip completion-step frames so replacement observations cannot enter
             # the completed episode's video. Inactive environments must not reopen writers.
-            completed_episode_mask = terminated | truncated
-            completed_env_ids = completed_episode_mask.nonzero().flatten().tolist()
             env_ids_to_record = (
                 (self.unwrapped.active_episode_mask & ~completed_episode_mask).nonzero().flatten().tolist()
             )
@@ -177,10 +172,10 @@ class CameraObsVideoRecorder(gym.Wrapper):
                     for env_idx in env_ids_to_record:
                         self._write_frame(camera_name, env_idx, _to_uint8(frames[env_idx]))
 
-            if completed_env_ids:
-                # The encoder shutdown that finalises one episode's mp4 files.
-                with Timer("record_camera_finalize"):
-                    self._finish_envs(completed_env_ids)
+        completed_env_ids = completed_episode_mask.nonzero().flatten().tolist()
+        if completed_env_ids:
+            with Timer("record_camera_finalize"):
+                self._finish_envs(completed_env_ids, (info or {}).get("completed_episode_success", {}))
 
         return result
 
@@ -208,15 +203,20 @@ class CameraObsVideoRecorder(gym.Wrapper):
             self.writers[camera_name][env_idx] = episode_writer
         episode_writer.writer.write_frame(frame)
 
-    def _finish_envs(self, env_ids: list[int]) -> None:
-        """Finalise the mp4 of every stream open for each env that just completed an episode."""
+    def _finish_envs(self, env_ids: list[int], success_by_env: dict[int, bool]) -> None:
+        """Finalise each completed episode's videos and suffix them with the known outcome."""
         for env_idx in env_ids:
+            success = success_by_env.get(env_idx)
             for env_writers in self.writers.values():
                 episode_writer = env_writers[env_idx]
                 if episode_writer is None:
                     continue
                 episode_writer.writer.close()
                 env_writers[env_idx] = None
+                if success is not None:
+                    outcome = "success" if success else "failure"
+                    stem, extension = os.path.splitext(episode_writer.path)
+                    os.rename(episode_writer.path, f"{stem}-{outcome}{extension}")
 
     def close(self) -> None:
         # Partial episodes (cut off by num_steps before completion) are discarded: the
