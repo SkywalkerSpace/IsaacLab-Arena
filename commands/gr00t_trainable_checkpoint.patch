@@ -2,12 +2,14 @@ diff --git a/gr00t/configs/finetune_config.py b/gr00t/configs/finetune_config.py
 index 61a650f..d06987d 100644
 --- a/gr00t/configs/finetune_config.py
 +++ b/gr00t/configs/finetune_config.py
-@@ -89,6 +89,9 @@ class FinetuneConfig:
+@@ -89,6 +89,11 @@ class FinetuneConfig:
      save_total_limit: int = 5
      """Maximum number of checkpoints to keep before older ones are deleted."""
  
 +    save_trainable_only: bool = False
 +    """Save trainable weights and buffers; inference also requires the original base model."""
++    tune_top_llm_layers: int | None = None
++    """Override the number of final LLM layers to unfreeze when full LLM tuning is off."""
 +
      num_gpus: int = 1
      """Number of GPUs available for distributed or single-node training."""
@@ -16,9 +18,11 @@ diff --git a/gr00t/configs/training/training_config.py b/gr00t/configs/training/
 index da488eb..7fd7b24 100755
 --- a/gr00t/configs/training/training_config.py
 +++ b/gr00t/configs/training/training_config.py
-@@ -43,6 +43,7 @@ class TrainingConfig:
+@@ -43,6 +43,9 @@ class TrainingConfig:
      save_total_limit: int = 5
- 
++    tune_top_llm_layers: int | None = None
++    """Override the pretrained model's trainable LLM layer count for fine-tuning."""
+
      # Model saving
 +    save_trainable_only: bool = False
      save_vl_model: bool = False  # Control whether to save VL model and processor in callbacks
@@ -97,11 +101,12 @@ diff --git a/gr00t/experiment/launch_finetune.py b/gr00t/experiment/launch_finet
 index f5deb7e..45bbf86 100644
 --- a/gr00t/experiment/launch_finetune.py
 +++ b/gr00t/experiment/launch_finetune.py
-@@ -78,6 +78,7 @@ if __name__ == "__main__":
+@@ -78,6 +78,8 @@ if __name__ == "__main__":
      config.training.output_dir = ft_config.output_dir
      config.training.save_steps = ft_config.save_steps
      config.training.save_total_limit = ft_config.save_total_limit
 +    config.training.save_trainable_only = ft_config.save_trainable_only
++    config.training.tune_top_llm_layers = ft_config.tune_top_llm_layers
      config.training.num_gpus = ft_config.num_gpus
      config.training.use_wandb = ft_config.use_wandb
      config.training.max_steps = ft_config.max_steps
@@ -191,21 +196,27 @@ index 7ef6136..e037ea0 100755
  import numpy as np
  from termcolor import colored
  import torch
-@@ -66,6 +67,13 @@ class Gr00tN1d6Pipeline(ModelPipeline):
+@@ -66,6 +67,19 @@ class Gr00tN1d6Pipeline(ModelPipeline):
          # Build transformers loading kwargs from training config
- 
+
          if self.config.training.start_from_checkpoint is not None:
 +            if self.config.training.save_trainable_only:
 +                if (Path(self.config.training.start_from_checkpoint) / BASE_MODEL_FILE).is_file():
 +                    raise ValueError("Use a full pretrained base, not an existing trainable-weight overlay.")
 +            model_overrides = {}
-+            if self.config.training.save_trainable_only and not self.config.model.tune_llm:
-+                # GR00T otherwise re-enables the top LLM layers even with --no-tune-llm.
-+                model_overrides["tune_top_llm_layers"] = 0
++            top_llm_layers = self.config.training.tune_top_llm_layers
++            if top_llm_layers is not None:
++                if top_llm_layers < 0 or self.config.model.tune_llm:
++                    raise ValueError("--tune-top-llm-layers requires a non-negative count and --no-tune-llm.")
++            elif self.config.training.save_trainable_only and not self.config.model.tune_llm:
++                # Preserve full freezing for callers that do not opt in to partial tuning.
++                top_llm_layers = 0
++            if top_llm_layers is not None:
++                model_overrides["tune_top_llm_layers"] = top_llm_layers
              model, loading_info = AutoModel.from_pretrained(
                  self.config.training.start_from_checkpoint,
                  tune_llm=self.config.model.tune_llm,
-@@ -77,11 +85,20 @@ class Gr00tN1d6Pipeline(ModelPipeline):
+@@ -77,11 +91,20 @@ class Gr00tN1d6Pipeline(ModelPipeline):
                  backbone_trainable_params_fp32=self.config.model.backbone_trainable_params_fp32,
                  transformers_loading_kwargs=self.transformers_loading_kwargs,
                  output_loading_info=True,

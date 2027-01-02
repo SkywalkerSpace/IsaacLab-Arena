@@ -42,8 +42,9 @@ usage() {
     'Keep RECORDED_COUNT (default 200) and GENERATED_COUNT (default 1000) the same across stages.' \
     'Arena: ARENA_PYTHON (default .venv/bin/python), LAB_ROOT, CLOUDXR_ENV.' \
     'GR00T: GROOT_ROOT, CUDA_VISIBLE_DEVICES, MODEL_DIR, CHECKPOINT. Run serve before evaluate; match PORT.' \
-    'Train saves only trainable weights by default (apply the GR00T checkpoint patch; see commands/patch.md).' \
-    'Set SAVE_TRAINABLE_ONLY=0 for full checkpoints.'
+    'Train requires the GR00T checkpoint patch (see commands/patch.md).' \
+    'The last 4 LLM layers are trainable by default; set TUNE_TOP_LLM_LAYERS=0 to freeze the LLM.' \
+    'Checkpoints save trainable weights by default; set SAVE_TRAINABLE_ONLY=0 for full weights.'
 }
 
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -185,21 +186,22 @@ replay() {
 }
 
 set_finetune_args() {
+  local top_llm_layers=${TUNE_TOP_LLM_LAYERS:-4}
+  [[ "$top_llm_layers" =~ ^[0-9]+$ ]] || fail 'TUNE_TOP_LLM_LAYERS must be a non-negative integer.'
+  [[ -f "$GROOT_ROOT/gr00t/utils/trainable_checkpoint.py" ]] ||
+    fail 'Apply the current commands/gr00t_trainable_checkpoint.patch before training (see commands/patch.md).'
   finetune_args=(
     --output-dir "$MODEL_DIR" --modality-config-path "$MODALITY"
     --embodiment-tag NEW_EMBODIMENT --base-model-path "$BASE_MODEL"
     --num-gpus 1 --global-batch-size "${GLOBAL_BATCH_SIZE:-16}"
     --gradient-accumulation-steps "${GRAD_ACCUM:-1}" --max-steps "$MAX_STEPS"
     --save-steps "${SAVE_STEPS:-10000}" --save-total-limit 2 --dataloader-num-workers "${DATALOADER_WORKERS:-4}"
-    --no-tune-llm --no-tune-visual --tune-projector --tune-diffusion-model
+    --no-tune-llm --tune-top-llm-layers "$top_llm_layers"
+    --no-tune-visual --tune-projector --tune-diffusion-model
     --color-jitter-params brightness 0.3 contrast 0.4 saturation 0.5 hue 0.08
   )
   case "${SAVE_TRAINABLE_ONLY:-1}" in
-    1)
-      [[ -f "$GROOT_ROOT/gr00t/utils/trainable_checkpoint.py" ]] ||
-        fail 'Apply commands/gr00t_trainable_checkpoint.patch before training, or set SAVE_TRAINABLE_ONLY=0.'
-      finetune_args+=(--save-trainable-only)
-      ;;
+    1) finetune_args+=(--save-trainable-only) ;;
     0) ;;
     *) fail 'SAVE_TRAINABLE_ONLY must be 0 or 1.' ;;
   esac

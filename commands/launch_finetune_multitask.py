@@ -126,9 +126,10 @@ def build_training_config(ft_config, datasets):
         "warmup_ratio",
     ):
         setattr(config.training, name, getattr(ft_config, name))
-    # The Arena checkpoint patch adds this option to both upstream configs.
-    if hasattr(ft_config, "save_trainable_only"):
-        config.training.save_trainable_only = ft_config.save_trainable_only
+    # These options are available when using the Arena checkpoint patch.
+    for name in ("save_trainable_only", "tune_top_llm_layers"):
+        if hasattr(ft_config, name):
+            setattr(config.training, name, getattr(ft_config, name))
     config.training.wandb_project = "finetune-gr00t-n1d6"
     for name in ("shard_size", "episode_sampling_rate", "num_shards_per_epoch"):
         setattr(config.data, name, getattr(ft_config, name))
